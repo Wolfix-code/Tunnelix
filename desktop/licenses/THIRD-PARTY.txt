@@ -1,0 +1,14 @@
+Tunnelix desktop – third-party components
+=========================================
+
+Xray-core (XTLS)            Mozilla Public License 2.0      LICENSE-Xray.txt
+Wintun (WireGuard LLC)      Prebuilt binaries licence       LICENSE-Wintun.txt   (Windows only)
+Avalonia UI                 MIT                             https://github.com/AvaloniaUI/Avalonia
+SkiaSharp / HarfBuzzSharp   MIT                             https://github.com/mono/SkiaSharp
+CommunityToolkit.Mvvm       MIT                             https://github.com/CommunityToolkit/dotnet
+QRCoder                     MIT                             https://github.com/codebude/QRCoder
+.NET runtime                MIT                             https://github.com/dotnet/runtime
+Noto Sans, Noto Sans Mono   SIL Open Font License 1.1       OFL-Noto.txt         (Linux UI font)
+Fluent UI System Icons      MIT                             MIT-FluentSystemIcons.txt (Linux icon font, subset)
+Country flags               see art/flags                   (flag-icons, MIT)
+IP geolocation              DB-IP (db-ip.com), CC BY 4.0

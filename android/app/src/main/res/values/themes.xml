@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme.Dark" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#121826</item>
+        <item name="android:colorPrimaryDark">#0A0E17</item>
+        <item name="android:colorAccent">#5B7CFF</item>
+        <item name="android:colorControlActivated">#5B7CFF</item>
+        <item name="android:windowBackground">#0A0E17</item>
+        <item name="android:statusBarColor">#0A0E17</item>
+        <item name="android:navigationBarColor">#121826</item>
+        <item name="android:textColorPrimary">#EEF2FF</item>
+        <item name="android:textColorSecondary">#8D99B5</item>
+        <item name="android:textColorHighlight">#555B7CFF</item>
+        <item name="android:colorBackground">#121826</item>
+        <item name="android:popupMenuStyle">@style/Popup.Dark</item>
+    </style>
+    <style name="Popup.Dark" parent="android:Widget.Material.PopupMenu">
+        <item name="android:popupBackground">@drawable/popup_dark</item>
+    </style>
+    <style name="AppTheme.Light" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">#FFFFFF</item>
+        <item name="android:colorPrimaryDark">#F2F5FB</item>
+        <item name="android:colorAccent">#3D63F5</item>
+        <item name="android:colorControlActivated">#3D63F5</item>
+        <item name="android:windowBackground">#F2F5FB</item>
+        <item name="android:statusBarColor">#F2F5FB</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+        <item name="android:textColorPrimary">#0F172A</item>
+        <item name="android:textColorSecondary">#5B6680</item>
+        <item name="android:textColorHighlight">#443D63F5</item>
+        <item name="android:popupMenuStyle">@style/Popup.Light</item>
+    </style>
+    <style name="Popup.Light" parent="android:Widget.Material.Light.PopupMenu">
+        <item name="android:popupBackground">@drawable/popup_light</item>
+    </style>
+    <style name="DialogAnim">
+        <item name="android:windowEnterAnimation">@anim/dialog_in</item>
+        <item name="android:windowExitAnimation">@anim/dialog_out</item>
+    </style>
+    <style name="SheetAnim">
+        <item name="android:windowEnterAnimation">@anim/sheet_in</item>
+        <item name="android:windowExitAnimation">@anim/sheet_out</item>
+    </style>
+</resources>

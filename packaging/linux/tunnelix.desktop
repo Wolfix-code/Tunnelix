@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Tunnelix
+GenericName=VPN client
+Comment=Multi-protocol VPN and proxy client (SSTP, L2TP/IPsec, OpenVPN, V2Ray)
+Exec=tunnelix %U
+Icon=tunnelix
+Terminal=false
+Categories=Network;Security;
+Keywords=vpn;sstp;l2tp;openvpn;v2ray;xray;proxy;vless;
+StartupWMClass=tunnelix

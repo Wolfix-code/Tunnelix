@@ -1,0 +1,19 @@
+#!/bin/sh
+# Tunnelix: start the root service that creates the TUN device / routes for VPN mode
+set -e
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload || true
+  upgrade=0   # deb: configure <old-version> · rpm %post: 1 = install, 2 = upgrade
+  case "$1" in
+    configure) [ -n "${2:-}" ] && upgrade=1 ;;
+    [0-9]*) [ "$1" -ge 2 ] && upgrade=1 ;;
+  esac
+  if [ "$upgrade" = 1 ]; then
+    systemctl try-restart tunnelix.service || true     # upgrade
+  else
+    systemctl enable --now tunnelix.service || true    # first install
+  fi
+fi
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications || true
+command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t /usr/share/icons/hicolor || true
+exit 0

@@ -1,0 +1,18 @@
+post_install() {
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  systemctl enable --now tunnelix.service >/dev/null 2>&1 || true
+}
+
+post_upgrade() {
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  systemctl try-restart tunnelix.service >/dev/null 2>&1 || true
+}
+
+pre_remove() {
+  systemctl disable --now tunnelix.service >/dev/null 2>&1 || true
+}
+
+post_remove() {
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  rm -rf /var/lib/tunnelix
+}

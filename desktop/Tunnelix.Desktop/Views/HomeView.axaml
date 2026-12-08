@@ -1,0 +1,223 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:Tunnelix.Desktop.Controls"
+             xmlns:vm="using:Tunnelix.Desktop.ViewModels"
+             xmlns:t="using:Tunnelix.Desktop.Theme"
+             x:Class="Tunnelix.Desktop.Views.HomeView"
+             x:DataType="vm:MainViewModel">
+  <UserControl.Resources>
+    <!-- SSTP / L2TP / OpenVPN card: 74 px, gap 10, ✓/✗ mark + more button on the right -->
+    <DataTemplate x:Key="SstpRow" x:DataType="vm:ServerRow">
+      <Panel Classes="rowhost" Height="74" Margin="0,0,0,10"
+             Classes.selected="{Binding Selected}" Classes.active="{Binding Active}" Classes.connected="{Binding Connected}">
+        <Border Classes="row" />
+        <Border Classes="rowbar" Width="4" CornerRadius="2" HorizontalAlignment="Left" Margin="1,20" />
+        <c:FlagView Code="{Binding CountryCode}" Width="39" Height="26" Margin="18,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" />
+        <c:ServerInfo Title="{Binding Name}" Sub="{Binding Sub}" Badges="{Binding Badges}" Ago="{Binding Ago}" Margin="73,0,100,0" />
+        <c:StatusMark Status="{Binding Status}" Testing="{Binding Testing}" Margin="0,0,54,0" HorizontalAlignment="Right" VerticalAlignment="Center" />
+        <Button Theme="{StaticResource RowMoreButton}" Content="{x:Static t:Glyph.More}" Margin="0,0,12,0"
+                HorizontalAlignment="Right" VerticalAlignment="Center" Classes="rowmore" ToolTip.Tip="More" />
+      </Panel>
+    </DataTemplate>
+    <!-- V2Ray card: 70 px, gap 8, more button only -->
+    <DataTemplate x:Key="V2Row" x:DataType="vm:ServerRow">
+      <Panel Classes="rowhost" Height="70" Margin="0,0,0,8"
+             Classes.selected="{Binding Selected}" Classes.active="{Binding Active}" Classes.connected="{Binding Connected}">
+        <Border Classes="row" />
+        <Border Classes="rowbar" Width="4" CornerRadius="2" HorizontalAlignment="Left" Margin="1,20" />
+        <c:FlagView Code="{Binding CountryCode}" Width="39" Height="26" Margin="18,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" />
+        <c:ServerInfo Classes="v2" Title="{Binding Name}" Sub="{Binding Sub}" Badges="{Binding Badges}" Margin="73,0,58,0" />
+        <Button Theme="{StaticResource RowMoreButton}" Content="{x:Static t:Glyph.More}" Margin="0,0,12,0"
+                HorizontalAlignment="Right" VerticalAlignment="Center" Classes="rowmore" ToolTip.Tip="More" />
+      </Panel>
+    </DataTemplate>
+  </UserControl.Resources>
+
+  <!-- v1.5.1 responsive: below 430×430 the page scrolls instead of cutting controls off -->
+  <ScrollViewer Name="PageScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+    <Grid Name="PageGrid" RowDefinitions="58,184,16,*" HorizontalAlignment="Left" VerticalAlignment="Top">
+
+      <!-- ===================================================== protocol tabs -->
+      <Panel Grid.Row="0" Name="TabRow">
+        <c:Segmented Name="Tabs" Items="{Binding ProtocolTabs}" SelectedIndex="{Binding HomeTab}" Width="520"
+                     HorizontalAlignment="Left" VerticalAlignment="Top" />
+      </Panel>
+
+      <!-- ===================================================== hero card -->
+      <Border Grid.Row="1" Classes="hero" Classes.connected="{Binding IsConnected}" Classes.busy="{Binding IsBusy}">
+        <Panel Margin="-1.5">
+          <c:PowerButton Name="Power" State="{Binding State}" Command="{Binding PowerCommand}" Width="118" Height="118"
+                         Margin="22,23,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" />
+          <Panel Width="154" Height="18" Margin="4,143,0,0" HorizontalAlignment="Left" VerticalAlignment="Top">
+            <TextBlock Text="{Binding Hint}" FontSize="11" Foreground="{DynamicResource B.Faint}" HorizontalAlignment="Center"
+                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+          </Panel>
+
+          <Panel Margin="166,16,22,18">
+            <StackPanel VerticalAlignment="Top">
+              <!-- state + timer pill -->
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Classes="state" Classes.connected="{Binding IsConnected}" Classes.busy="{Binding IsBusy}"
+                           Text="{Binding StateText}" Margin="-1,0,8,0" TextTrimming="CharacterEllipsis" />
+                <Border Grid.Column="1" Height="24" CornerRadius="12" Padding="10,0" Margin="0,4,0,0" VerticalAlignment="Top"
+                        Background="{DynamicResource B.TimerFace}" IsVisible="{Binding HasTimer}">
+                  <TextBlock Classes="mono" Text="{Binding Timer}" FontSize="12" Foreground="{DynamicResource B.Green}"
+                             VerticalAlignment="Center" HorizontalAlignment="Center" />
+                </Border>
+              </Grid>
+              <!-- server -->
+              <Panel Margin="0,2,0,0" IsVisible="{Binding HasServer}">
+                <c:FlagView Code="{Binding CountryCode}" Width="27" Height="18" Margin="0,2,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" />
+                <StackPanel Margin="36,0,0,0">
+                  <Panel Height="22">
+                    <TextBlock Text="{Binding ServerName}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                  </Panel>
+                  <Panel Height="18">
+                    <TextBlock Classes="herosub" Classes.err="{Binding SubIsError}" Text="{Binding SubLine}" FontSize="11.667"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                  </Panel>
+                </StackPanel>
+              </Panel>
+              <StackPanel Margin="0,2,0,0" IsVisible="{Binding NoServer}">
+                <Panel Height="22">
+                  <TextBlock Text="No server selected" FontSize="12.333" Foreground="{DynamicResource B.Dim}" VerticalAlignment="Center" />
+                </Panel>
+                <Panel Height="18" IsVisible="{Binding ShowNoServerError}">
+                  <TextBlock Text="{Binding NoServerError}" FontSize="11.667" Foreground="{DynamicResource B.Red}" VerticalAlignment="Center"
+                             TextTrimming="CharacterEllipsis" />
+                </Panel>
+              </StackPanel>
+            </StackPanel>
+
+            <!-- slim speed tiles -->
+            <Grid ColumnDefinitions="*,12,*" Height="50" VerticalAlignment="Bottom">
+              <Border Classes="tile" Grid.Column="0">
+                <Panel>
+                  <Ellipse Width="28" Height="28" Margin="12,0,0,0" HorizontalAlignment="Left" Fill="{DynamicResource B.GreenTile}" />
+                  <TextBlock Classes="icon" Text="{x:Static t:Glyph.Down}" FontSize="12.667" Width="28" Margin="12,0,0,0"
+                             HorizontalAlignment="Left" VerticalAlignment="Center" TextAlignment="Center" Foreground="{DynamicResource B.Green}" />
+                  <c:TileTextPanel Margin="49,0,11,0">
+                    <TextBlock Text="{Binding RxRateText}" FontSize="16" FontWeight="Bold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding RxTotalText}" FontSize="11.333" Foreground="{DynamicResource B.Faint}" />
+                    <TextBlock Text="888.8 MB/s" FontSize="16" FontWeight="Bold" />
+                  </c:TileTextPanel>
+                </Panel>
+              </Border>
+              <Border Classes="tile" Grid.Column="2">
+                <Panel>
+                  <Ellipse Width="28" Height="28" Margin="12,0,0,0" HorizontalAlignment="Left" Fill="{DynamicResource B.AccentTile}" />
+                  <TextBlock Classes="icon" Text="{x:Static t:Glyph.Up}" FontSize="12.667" Width="28" Margin="12,0,0,0"
+                             HorizontalAlignment="Left" VerticalAlignment="Center" TextAlignment="Center" Foreground="{DynamicResource B.Accent}" />
+                  <c:TileTextPanel Margin="49,0,11,0">
+                    <TextBlock Text="{Binding TxRateText}" FontSize="16" FontWeight="Bold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding TxTotalText}" FontSize="11.333" Foreground="{DynamicResource B.Faint}" />
+                    <TextBlock Text="888.8 MB/s" FontSize="16" FontWeight="Bold" />
+                  </c:TileTextPanel>
+                </Panel>
+              </Border>
+            </Grid>
+          </Panel>
+        </Panel>
+      </Border>
+
+      <!-- ===================================================== SSTP / L2TP / OpenVPN list -->
+      <DockPanel Grid.Row="3" IsVisible="{Binding IsSstpTab}">
+        <c:FlowBar DockPanel.Dock="Top" Margin="0,2,0,4">
+          <Panel c:FlowBar.Min="120" Height="40">
+            <TextBlock Text="{Binding SstpTitle}" FontSize="18.667" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+          </Panel>
+          <c:FlatButton Name="TestAllBtn" c:FlowBar.Right="True" Text="Test all" Glyph="{x:Static t:Glyph.Bolt}"
+                        ToolTip.Tip="Test every server in this tab (full handshake) and update the ✓ / ✗ marks" />
+          <c:FlatButton Name="SortBtn" c:FlowBar.Right="True" Text="Sort" Glyph="{x:Static t:Glyph.Sort}" ToolTip.Tip="Sort the list" />
+          <c:FlatButton Name="MoreBtn" c:FlowBar.Right="True" Glyph="{x:Static t:Glyph.More}" Width="40" ToolTip.Tip="More actions" />
+          <c:FlatButton Name="AddBtn" c:FlowBar.Right="True" Text="Add" Glyph="{x:Static t:Glyph.Add}" Kind="Primary" ToolTip.Tip="Add a server" />
+        </c:FlowBar>
+        <c:FlowBar DockPanel.Dock="Top" Margin="0,6,0,10">
+          <TextBox Name="QuickAddBox" c:FlowBar.Min="200" PlaceholderText="{Binding QuickAddHint}" Text="{Binding QuickAddText}" />
+          <c:FlatButton Name="QuickAddBtn" c:FlowBar.Right="True" Text="Add server" Glyph="{x:Static t:Glyph.Add}" />
+          <c:FlatButton Name="ImportBtn" c:FlowBar.Right="True" Text="Import .ovpn" Glyph="{x:Static t:Glyph.Document}" IsVisible="{Binding ShowImport}"
+                        ToolTip.Tip="Import one or more OpenVPN profiles (.ovpn files with inline certificates)" />
+        </c:FlowBar>
+        <Border DockPanel.Dock="Top" Classes="banner" Height="54" Margin="0,0,0,10" IsVisible="{Binding Testing}">
+          <DockPanel>
+            <c:FlatButton Name="TestCancelBtn" DockPanel.Dock="Right" Kind="Ghost" Text="Cancel" Glyph="{x:Static t:Glyph.Cancel}" />
+            <TextBlock Text="{Binding TestText}" FontSize="12.667" FontWeight="SemiBold" Foreground="{DynamicResource B.Orange}"
+                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+          </DockPanel>
+        </Border>
+        <Panel>
+          <c:SmoothScroll Name="SstpScroll" WheelStep="84">
+            <ItemsControl Name="SstpList" ItemsSource="{Binding SstpServers}" ItemTemplate="{StaticResource SstpRow}" Margin="2,2,2,-8">
+              <ItemsControl.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            </ItemsControl>
+          </c:SmoothScroll>
+          <StackPanel Name="SstpEmpty" VerticalAlignment="Center" Margin="30,0,30,23" IsVisible="False">
+            <Panel Width="60" Height="60">
+              <Ellipse Fill="{DynamicResource B.EmptyCircle}" />
+              <TextBlock Classes="icon" Text="{x:Static t:Glyph.Globe}" FontSize="24" Foreground="{DynamicResource B.Accent}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Panel>
+            <Panel Height="26" Margin="0,12,0,0">
+              <TextBlock Text="{Binding SstpEmptyText}" FontSize="14.667" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Panel>
+            <TextBlock Margin="0,2,0,0" Text="{Binding SstpEmptyHint}" FontSize="12.667"
+                       Foreground="{DynamicResource B.Dim}" TextAlignment="Center" TextWrapping="Wrap" />
+          </StackPanel>
+        </Panel>
+      </DockPanel>
+
+      <!-- ===================================================== V2Ray list -->
+      <DockPanel Grid.Row="3" IsVisible="{Binding IsV2Tab}">
+        <c:FlowBar DockPanel.Dock="Top" Margin="0,2,0,4">
+          <Panel c:FlowBar.Min="120" Height="40">
+            <TextBlock Text="{Binding V2Title}" FontSize="18.667" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+          </Panel>
+          <c:FlatButton Name="V2PasteBtn" c:FlowBar.Right="True" Text="Paste" Glyph="{x:Static t:Glyph.Copy}" Kind="Primary"
+                        ToolTip.Tip="Import vless:// vmess:// trojan:// ss:// hy2:// links from the clipboard" />
+          <c:FlatButton Name="V2TestBtn" c:FlowBar.Right="True" Text="Test" Glyph="{x:Static t:Glyph.Bolt}"
+                        ToolTip.Tip="TCP ping / real delay through each server (runs in parallel, can be stopped)" />
+          <c:FlatButton Name="V2SortBtn" c:FlowBar.Right="True" Text="Sort" Glyph="{x:Static t:Glyph.Sort}" ToolTip.Tip="Sort the list" />
+          <c:FlatButton Name="V2MoreBtn" c:FlowBar.Right="True" Glyph="{x:Static t:Glyph.More}" Width="40" ToolTip.Tip="More actions" />
+        </c:FlowBar>
+        <c:FlowBar DockPanel.Dock="Top" Margin="0,6,0,10">
+          <TextBox Name="V2PasteBox" c:FlowBar.Min="200" PlaceholderText="Paste share links and press Enter" Text="{Binding V2PasteText}" />
+          <c:FlatButton Name="V2AddBtn" c:FlowBar.Right="True" Text="Add" Glyph="{x:Static t:Glyph.Add}" />
+        </c:FlowBar>
+        <c:FlowBar DockPanel.Dock="Top" Margin="0,0,0,10">
+          <TextBox Name="V2SearchBox" c:FlowBar.Min="180" PlaceholderText="Search…" Text="{Binding V2Search}" />
+          <c:FlatButton c:FlowBar.Right="True" Name="SubBtn" Width="190" Text="{Binding SubFilterText}" Kind="{Binding SubFilterKind}" Glyph="{x:Static t:Glyph.Link}"
+                        ToolTip.Tip="Show the servers of one subscription" />
+          <c:FlatButton c:FlowBar.Right="True" Name="ProtoBtn" Width="150" Text="{Binding ProtoFilterText}" Kind="{Binding ProtoFilterKind}" Glyph="{x:Static t:Glyph.Filter}" />
+          <c:FlatButton c:FlowBar.Right="True" Name="TransBtn" Width="150" Text="{Binding TransFilterText}" Kind="{Binding TransFilterKind}" Glyph="{x:Static t:Glyph.Network}" />
+          <c:FlatButton c:FlowBar.Right="True" Name="CountryBtn" Width="150" Text="{Binding CountryFilterText}" Kind="{Binding CountryFilterKind}" Glyph="{x:Static t:Glyph.Globe}" />
+        </c:FlowBar>
+        <Border DockPanel.Dock="Top" Classes="banner" Height="54" Margin="0,0,0,10" IsVisible="{Binding V2Testing}">
+          <DockPanel>
+            <c:FlatButton Name="V2StopBtn" DockPanel.Dock="Right" Kind="Ghost" Text="Stop" Glyph="{x:Static t:Glyph.Stop}" />
+            <TextBlock Text="{Binding V2TestText}" FontSize="12.667" FontWeight="SemiBold" Foreground="{DynamicResource B.Orange}"
+                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+          </DockPanel>
+        </Border>
+        <Panel>
+          <c:SmoothScroll Name="V2Scroll" WheelStep="78">
+            <ItemsControl Name="V2List" ItemsSource="{Binding V2Servers}" ItemTemplate="{StaticResource V2Row}" Margin="2,2,2,-6">
+              <ItemsControl.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            </ItemsControl>
+          </c:SmoothScroll>
+          <StackPanel Name="V2Empty" VerticalAlignment="Center" Margin="30,0,30,23" IsVisible="False">
+            <Panel Width="60" Height="60">
+              <Ellipse Fill="{DynamicResource B.EmptyCircle}" />
+              <TextBlock Classes="icon" Text="{x:Static t:Glyph.Bolt}" FontSize="24" Foreground="{DynamicResource B.Accent}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Panel>
+            <Panel Height="26" Margin="0,12,0,0">
+              <TextBlock Text="No V2Ray servers yet" FontSize="14.667" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Panel>
+            <TextBlock Margin="0,2,0,0" Text="Paste links above or add a subscription on Discover." FontSize="12.667"
+                       Foreground="{DynamicResource B.Dim}" TextAlignment="Center" TextWrapping="Wrap" />
+          </StackPanel>
+        </Panel>
+      </DockPanel>
+    </Grid>
+  </ScrollViewer>
+</UserControl>

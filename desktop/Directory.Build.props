@@ -1,0 +1,20 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Version>2.1.1</Version>
+    <AvaloniaVersion>12.2.1</AvaloniaVersion>
+    <Product>Tunnelix</Product>
+    <Company>Tunnelix</Company>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <Authors>Wolfix</Authors>
+    <Copyright>Copyright © Wolfix · GPL-3.0-or-later</Copyright>
+    <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/Wolfix-code/Tunnelix</RepositoryUrl>
+    <!-- the repository uses SHA-256 object ids, which SourceLink rejects -->
+    <EnableSourceLink>false</EnableSourceLink>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+  </PropertyGroup>
+</Project>

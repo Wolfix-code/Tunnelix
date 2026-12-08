@@ -1,0 +1,18 @@
+[Unit]
+Description=Tunnelix VPN service (TUN device, routes and firewall for the Tunnelix app)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/tunnelix/Tunnelix --service
+RuntimeDirectory=tunnelix
+RuntimeDirectoryMode=0755
+StateDirectory=tunnelix
+Restart=on-failure
+RestartSec=2
+KillMode=mixed
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

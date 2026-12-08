@@ -1,0 +1,117 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:c="using:Tunnelix.Desktop.Controls"
+        xmlns:v="using:Tunnelix.Desktop.Views"
+        xmlns:vm="using:Tunnelix.Desktop.ViewModels"
+        xmlns:t="using:Tunnelix.Desktop.Theme"
+        x:Class="Tunnelix.Desktop.Views.MainWindow"
+        x:DataType="vm:MainViewModel"
+        Title="Tunnelix"
+        Icon="avares://Tunnelix/Assets/app.ico"
+        xmlns:ch="using:Avalonia.Controls.Chrome"
+        Width="1200" Height="800" MinWidth="760" MinHeight="520"
+        WindowStartupLocation="CenterScreen"
+        ExtendClientAreaToDecorationsHint="True">
+  <!-- v2.0: custom window frame – themed title strip, caption buttons and (Linux) border + resize grips -->
+  <Border Name="Frame" Background="{DynamicResource B.Bg}" BorderBrush="{DynamicResource B.TitleActive}" ClipToBounds="True">
+  <Panel>
+  <Grid ColumnDefinitions="244,*">
+
+    <!-- ======================================================== sidebar -->
+    <Border Grid.Column="0" Background="{DynamicResource B.Sidebar}" BorderBrush="{DynamicResource B.Border}" BorderThickness="0,0,1,0">
+      <DockPanel>
+        <!-- brand: logo 44 at (20,20), name + tagline -->
+        <Panel DockPanel.Dock="Top" Height="84" Name="BrandDrag" Background="Transparent" ch:WindowDecorationProperties.ElementRole="TitleBar">
+          <Image Source="avares://Tunnelix/Assets/logo.png" Width="44" Height="44" Margin="20,20,0,0"
+                 HorizontalAlignment="Left" VerticalAlignment="Top" RenderOptions.BitmapInterpolationMode="HighQuality" />
+          <Panel Height="26" Margin="76,20,16,0" VerticalAlignment="Top">
+            <TextBlock Text="Tunnelix" FontSize="17.333" FontWeight="Bold" VerticalAlignment="Center" />
+          </Panel>
+          <Panel Height="18" Margin="76,44,16,0" VerticalAlignment="Top">
+            <TextBlock Text="Multi-protocol VPN client" FontSize="11.333" Foreground="{DynamicResource B.Faint}"
+                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+          </Panel>
+        </Panel>
+
+        <!-- footer: status pill, theme button, version, credit -->
+        <StackPanel DockPanel.Dock="Bottom" Height="166" Margin="0,0,0,0">
+          <c:MiniStatus Name="Mini" State="{Binding State}" Line1="{Binding MiniLine1}" Line2="{Binding MiniLine2}"
+                        Command="{Binding ShowPageCommand}" CommandParameter="3" />
+          <c:FlatButton Name="ThemeButton" Kind="Ghost" Height="40" Margin="12,8,12,0" FontSize="12" IconSize="12.667"
+                        Text="{Binding ThemeText}" Glyph="{Binding ThemeGlyph}" Command="{Binding CycleThemeCommand}"
+                        ToolTip.Tip="Click to switch: System → Dark → Light" />
+          <Panel Height="2" />
+          <Panel Height="20">
+            <TextBlock Text="{Binding VersionText}" FontSize="10.667" Foreground="{DynamicResource B.Faint}"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Panel>
+          <Panel Height="18">
+            <TextBlock Name="DevLink" Text="Developed by Wolfix" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource B.Dim}"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" Cursor="Hand" ToolTip.Tip="github.com/Wolfix-code" />
+          </Panel>
+        </StackPanel>
+
+        <!-- navigation -->
+        <Panel Margin="0,8,0,0" VerticalAlignment="Top">
+        <!-- v2.0: one selection pill that slides from the old item to the new one -->
+        <Panel Name="NavIndicator" Height="46" VerticalAlignment="Top" IsHitTestVisible="False">
+          <Border Name="NavIndicatorFace" Margin="10,3" CornerRadius="12" Background="{DynamicResource B.NavSel}" />
+          <Border Name="NavIndicatorBar" Width="4" Height="18" Margin="10,0,0,0" CornerRadius="2" HorizontalAlignment="Left"
+                  VerticalAlignment="Center" Background="{DynamicResource B.AccentGradientV}" />
+        </Panel>
+        <StackPanel Name="Nav">
+          <c:NavItem Text="Home" Glyph="{x:Static t:Glyph.Home}" Command="{Binding ShowPageCommand}" CommandParameter="0" />
+          <c:NavItem Text="Discover" Glyph="{x:Static t:Glyph.Globe}" Command="{Binding ShowPageCommand}" CommandParameter="1" />
+          <c:NavItem Text="Settings" Glyph="{x:Static t:Glyph.Settings}" Command="{Binding ShowPageCommand}" CommandParameter="2" />
+          <c:NavItem Text="Status &amp; log" Glyph="{x:Static t:Glyph.Status}" Command="{Binding ShowPageCommand}" CommandParameter="3" />
+        </StackPanel>
+        </Panel>
+      </DockPanel>
+    </Border>
+
+    <!-- ======================================================== pages -->
+    <Panel Grid.Column="1" Name="PageHost" Margin="30,32,6,22" ClipToBounds="False">
+      <v:HomeView Name="HomePage" Margin="0,0,24,0" />
+      <v:DiscoverView Name="DiscoverPage" IsVisible="False" />
+      <v:SettingsView Name="SettingsPage" IsVisible="False" />
+      <v:StatusView Name="StatusPage" IsVisible="False" />
+    </Panel>
+
+    <!-- title strip over the page area: drag to move, double-click to maximise -->
+    <Panel Grid.Column="1" Height="32" VerticalAlignment="Top" Name="TitleStrip">
+      <Border Name="TitleDrag" Background="Transparent" Margin="0,0,138,0" ch:WindowDecorationProperties.ElementRole="TitleBar" />
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Name="Captions">
+        <Button Name="MinButton" Theme="{StaticResource CaptionButton}" Content="{x:Static t:Glyph.ChromeMin}"
+                ch:WindowDecorationProperties.ElementRole="MinimizeButton" ToolTip.Tip="Minimize" />
+        <Button Name="MaxButton" Theme="{StaticResource CaptionButton}" Content="{x:Static t:Glyph.ChromeMax}"
+                ch:WindowDecorationProperties.ElementRole="MaximizeButton" />
+        <Button Name="CloseButton" Theme="{StaticResource CaptionButton}" Classes="close" Content="{x:Static t:Glyph.ChromeClose}"
+                ch:WindowDecorationProperties.ElementRole="CloseButton" ToolTip.Tip="Close" />
+      </StackPanel>
+    </Panel>
+  </Grid>
+
+  <!-- toast: short confirmation pill at the bottom of the page area (WinForms Toast) -->
+  <Border Name="ToastBox" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="244,0,0,30" MaxWidth="600"
+          Background="{DynamicResource B.Card}" BorderBrush="{DynamicResource B.BorderStrong}" BorderThickness="1"
+          CornerRadius="12" Padding="18,11" IsVisible="False" IsHitTestVisible="False" BoxShadow="0 6 24 0 #40000000">
+    <StackPanel Orientation="Horizontal" Spacing="10">
+      <TextBlock Classes="icon" Text="{x:Static t:Glyph.Info}" FontSize="14" Foreground="{DynamicResource B.Accent}" VerticalAlignment="Center" />
+      <TextBlock Name="ToastText" FontSize="12.667" TextWrapping="Wrap" MaxWidth="540" VerticalAlignment="Center" />
+    </StackPanel>
+  </Border>
+
+  <!-- Linux (no native frame): resize grips along the edges -->
+  <Panel Name="Grips" IsVisible="False">
+    <Border Name="GripN" Height="5" VerticalAlignment="Top" Margin="8,0" Background="Transparent" Cursor="TopSide" ch:WindowDecorationProperties.ElementRole="ResizeN" />
+    <Border Name="GripS" Height="5" VerticalAlignment="Bottom" Margin="8,0" Background="Transparent" Cursor="BottomSide" ch:WindowDecorationProperties.ElementRole="ResizeS" />
+    <Border Name="GripW" Width="5" HorizontalAlignment="Left" Margin="0,8" Background="Transparent" Cursor="LeftSide" ch:WindowDecorationProperties.ElementRole="ResizeW" />
+    <Border Name="GripE" Width="5" HorizontalAlignment="Right" Margin="0,8" Background="Transparent" Cursor="RightSide" ch:WindowDecorationProperties.ElementRole="ResizeE" />
+    <Border Name="GripNW" Width="8" Height="8" HorizontalAlignment="Left" VerticalAlignment="Top" Background="Transparent" Cursor="TopLeftCorner" ch:WindowDecorationProperties.ElementRole="ResizeNW" />
+    <Border Name="GripNE" Width="8" Height="8" HorizontalAlignment="Right" VerticalAlignment="Top" Background="Transparent" Cursor="TopRightCorner" ch:WindowDecorationProperties.ElementRole="ResizeNE" />
+    <Border Name="GripSW" Width="8" Height="8" HorizontalAlignment="Left" VerticalAlignment="Bottom" Background="Transparent" Cursor="BottomLeftCorner" ch:WindowDecorationProperties.ElementRole="ResizeSW" />
+    <Border Name="GripSE" Width="8" Height="8" HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="Transparent" Cursor="BottomRightCorner" ch:WindowDecorationProperties.ElementRole="ResizeSE" />
+  </Panel>
+  </Panel>
+  </Border>
+</Window>

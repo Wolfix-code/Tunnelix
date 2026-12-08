@@ -1,0 +1,10 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Tunnelix.Desktop.App"
+             RequestedThemeVariant="Default">
+  <Application.Styles>
+    <FluentTheme />
+    <StyleInclude Source="avares://Tunnelix/Styles/Controls.axaml" />
+    <StyleInclude Source="avares://Tunnelix/Styles/Forms.axaml" />
+  </Application.Styles>
+</Application>

@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <NoWarn>$(NoWarn);SYSLIB0039;CA1416</NoWarn>
+  </PropertyGroup>
+  <ItemGroup><ProjectReference Include="..\Tunnelix.Core\Tunnelix.Core.csproj" /></ItemGroup>
+</Project>

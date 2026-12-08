@@ -1,0 +1,45 @@
+# ---- secrets: NEVER commit ----
+android/keystore/
+*.jks
+*.keystore
+keystore.properties
+*.pfx
+*.p12
+local.properties
+
+# ---- downloaded dependencies (tools/fetch-deps.*) ----
+android/app/libs/libv2ray.aar
+desktop/Tunnelix.Desktop/Native/xray/xray.exe.gz
+desktop/Tunnelix.Desktop/Native/xray/linux-*/
+desktop/Tunnelix.Desktop/Native/xray/macos-*/
+
+# ---- build output ----
+.gradle/
+build/
+android/**/build/
+desktop/**/bin/
+desktop/**/obj/
+desktop/review/
+*.AppImage
+*.deb
+*.rpm
+dist/
+*.apk
+*.aab
+*.exe
+# local release folder (binaries go to GitHub Releases instead)
+release/
+
+# ---- IDE / OS ----
+.idea/
+.vs/
+*.iml
+*.user
+.DS_Store
+Thumbs.db
+__pycache__/
+
+# ---- local dev helpers ----
+tools/avalonia-mcp.py
+*.zip
+desktop/Tunnelix/

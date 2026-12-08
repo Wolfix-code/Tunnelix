@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="Tunnelix.Core/Tunnelix.Core.csproj" />
+  <Project Path="Tunnelix.CoreTest/Tunnelix.CoreTest.csproj" />
+  <Project Path="Tunnelix.Desktop/Tunnelix.Desktop.csproj" />
+  <Project Path="Tunnelix.UiTests/Tunnelix.UiTests.csproj" />
+</Solution>

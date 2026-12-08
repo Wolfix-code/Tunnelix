@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>Tunnelix</AssemblyName>
+    <RootNamespace>Tunnelix.Desktop</RootNamespace>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <Description>Tunnelix – multi-protocol VPN and proxy client</Description>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NoWarn>$(NoWarn);CA1416;SYSLIB0039</NoWarn>
+    <IsWindowsBuild Condition="$(RuntimeIdentifier.StartsWith('win')) or ('$(RuntimeIdentifier)' == '' and '$(OS)' == 'Windows_NT')">true</IsWindowsBuild>
+  </PropertyGroup>
+  <!-- Linux packages: no libicu dependency (all text is English; sorting / formatting work the same) -->
+  <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('linux'))">
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IsLinuxBuild>true</IsLinuxBuild>
+  </PropertyGroup>
+  <!-- macOS (.app bundle, proxy mode only): Xray is copied into Contents/MacOS by tools/package-macos.sh -->
+  <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('osx'))">
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IsMacBuild>true</IsMacBuild>
+    <UseAppHost>true</UseAppHost>
+  </PropertyGroup>
+  <!-- the Windows exe asks for administrator rights (Wintun, routes, firewall); Linux uses the root service instead -->
+  <PropertyGroup Condition="'$(IsWindowsBuild)' == 'true'">
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Tunnelix.Core\Tunnelix.Core.csproj" />
+    <EmbeddedResource Include="Native\wintun\amd64\wintun.dll" LogicalName="wintun-amd64.dll" Condition="'$(IsLinuxBuild)' != 'true' and '$(IsMacBuild)' != 'true'" />
+    <EmbeddedResource Include="Native\wintun\arm64\wintun.dll" LogicalName="wintun-arm64.dll" Condition="'$(IsLinuxBuild)' != 'true' and '$(IsMacBuild)' != 'true'" />
+    <EmbeddedResource Include="Native\wintun\x86\wintun.dll" LogicalName="wintun-x86.dll" Condition="'$(IsLinuxBuild)' != 'true' and '$(IsMacBuild)' != 'true'" />
+    <!-- Xray-core (MPL-2.0) – https://github.com/XTLS/Xray-core v26.11.9 windows-64, gzip -9 (tools/fetch-deps.sh).
+         Linux packages ship the official binary next to the app instead (packaging/linux). -->
+    <EmbeddedResource Include="Native\xray\xray.exe.gz" LogicalName="xray.exe.gz" Condition="Exists('Native\xray\xray.exe.gz') and '$(IsWindowsBuild)' == 'true'" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.HarfBuzz" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <AvaloniaResource Include="Assets\**" />
+    <AvaloniaResource Include="..\..\art\flags\*.png" Link="Assets\flags\%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\..\art\flags\countries.json" LogicalName="countries.json" />
+    <InternalsVisibleTo Include="Tunnelix.UiTests" />
+  </ItemGroup>
+</Project>

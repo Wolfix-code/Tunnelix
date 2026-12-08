@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="holder" type="id" />
+    <item name="anim_color" type="id" />
+    <item name="anim_value" type="id" />
+    <item name="anim_number" type="id" />
+    <item name="anim_seen" type="id" />
+</resources>

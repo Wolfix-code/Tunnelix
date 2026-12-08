@@ -1,0 +1,15 @@
+* text=auto
+*.sh      text eol=lf
+gradlew   text eol=lf
+*.bat     text eol=crlf
+*.cmd     text eol=crlf
+*.ps1     text eol=crlf
+*.png binary
+*.ico binary
+*.jar binary
+*.gz  binary
+*.aar binary
+*.dll binary
+*.ttf binary
+*.bin binary
+testdata/*.html -text

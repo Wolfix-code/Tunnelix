@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Protocol engines (SSTP, L2TP/IPsec, OpenVPN, V2Ray links, user-space TCP/IP stack, proxy) – no UI, no OS APIs. -->
+  <PropertyGroup>
+    <RootNamespace>Tunnelix.Core</RootNamespace>
+    <NoWarn>$(NoWarn);SYSLIB0039;CA1416</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Built-in Iran IPv4 list for the bypass preset (single source of truth in /shared) -->
+    <EmbeddedResource Include="..\..\shared\ir-ipv4.txt" LogicalName="ir-ipv4.txt" />
+    <!-- v1.5.3: offline IP → country database (DB-IP Lite, CC BY 4.0) – built by tools/make-geo.py -->
+    <EmbeddedResource Include="..\..\shared\geo-country.bin.gz" LogicalName="geo-country.bin.gz" />
+  </ItemGroup>
+</Project>

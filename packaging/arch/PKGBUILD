@@ -1,0 +1,40 @@
+# Arch Linux: build Tunnelix from source.
+#   cd packaging/arch && makepkg -si
+# Ready-made package: tunnelix-<ver>-1-<arch>.pkg.tar.zst on the Releases page (sudo pacman -U …).
+# Maintainer: Wolfix <https://github.com/Wolfix-code>
+pkgname=tunnelix
+pkgver=2.1.0
+pkgrel=1
+pkgdesc="Multi-protocol VPN and proxy client (SSTP, L2TP/IPsec, OpenVPN, V2Ray/Xray)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/Wolfix-code/Tunnelix"
+license=('GPL-3.0-or-later')
+depends=('glibc' 'gcc-libs' 'zlib' 'fontconfig' 'libx11' 'libice' 'libsm' 'nftables' 'iproute2' 'xray')
+makedepends=('dotnet-sdk>=10' 'git')
+options=('!strip' '!debug')
+install=tunnelix.install
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "Tunnelix-$pkgver"
+  local rid=linux-x64
+  [ "$CARCH" = aarch64 ] && rid=linux-arm64
+  export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+  dotnet publish desktop/Tunnelix.Desktop/Tunnelix.Desktop.csproj -c Release -r "$rid" --self-contained \
+    -p:DebugType=none -p:DebugSymbols=false -nologo -o "$srcdir/app"
+}
+
+package() {
+  cd "Tunnelix-$pkgver"
+  install -d "$pkgdir/usr/lib/tunnelix" "$pkgdir/usr/bin"
+  cp -a "$srcdir/app/." "$pkgdir/usr/lib/tunnelix/"
+  ln -s /usr/bin/xray "$pkgdir/usr/lib/tunnelix/xray"          # Xray-core from the Arch repository
+  ln -s ../lib/tunnelix/Tunnelix "$pkgdir/usr/bin/tunnelix"
+  install -Dm644 packaging/linux/tunnelix.service "$pkgdir/usr/lib/systemd/system/tunnelix.service"
+  install -Dm644 packaging/linux/tunnelix.desktop "$pkgdir/usr/share/applications/tunnelix.desktop"
+  for s in 32 48 64 128 256; do
+    install -Dm644 "packaging/linux/icons/tunnelix-$s.png" "$pkgdir/usr/share/icons/hicolor/${s}x${s}/apps/tunnelix.png"
+  done
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
