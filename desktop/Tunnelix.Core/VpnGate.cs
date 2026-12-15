@@ -190,6 +190,44 @@ public static class VpnGateFetcher
         lock (errors) throw new IOException(errors.Count == 0 ? $"No site answered in {deadline.TotalSeconds:0} s" : string.Join("; ", errors.Take(4)));
     }
 
+    /// <summary>
+    /// v2.2: mirror test – is the site reachable and does it still serve a VPN Gate page? Returns the response time (ms);
+    /// throws with a short reason (timeout, HTTP status, not a VPN Gate page) when it is unavailable.
+    /// </summary>
+    public static async Task<int> ProbeAsync(string url, IWebProxy? proxy = null, int timeoutMs = 12000, CancellationToken ct = default)
+    {
+        using var http = new HttpClient(Handler(proxy, cookies: false)) { Timeout = TimeSpan.FromMilliseconds(timeoutMs) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd(UA);
+        http.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en-US,en;q=0.9");
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            using var r = await http.GetAsync(NormalizeUrl(url), HttpCompletionOption.ResponseHeadersRead, ct);
+            await Check(r, ct);
+            int ms = (int)sw.ElapsedMilliseconds;
+            // the page title / logo is near the top: 256 KB is plenty and keeps the test light
+            var buf = new byte[256 * 1024];
+            int n = 0;
+            await using (var st = await r.Content.ReadAsStreamAsync(ct))
+                while (n < buf.Length) { int k = await st.ReadAsync(buf.AsMemory(n), ct); if (k == 0) break; n += k; }
+            var text = System.Text.Encoding.UTF8.GetString(buf, 0, n);
+            if (text.IndexOf("VPN Gate", StringComparison.OrdinalIgnoreCase) < 0 && text.IndexOf("vpngate", StringComparison.OrdinalIgnoreCase) < 0)
+                throw new IOException("not a VPN Gate page");
+            return Math.Max(1, ms);
+        }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested) { throw new TimeoutException("timeout"); }
+        catch (HttpRequestException e) when (e.InnerException is System.Net.Sockets.SocketException se)
+        {
+            throw new IOException(se.SocketErrorCode switch
+            {
+                System.Net.Sockets.SocketError.ConnectionRefused => "connection refused",
+                System.Net.Sockets.SocketError.HostNotFound or System.Net.Sockets.SocketError.NoData => "host not found",
+                System.Net.Sockets.SocketError.TimedOut => "timeout",
+                _ => se.SocketErrorCode.ToString(),
+            });
+        }
+    }
+
     /// <summary>`http://host:port/anything` -> `http://host:port/en/sites.aspx` (the mirror list page).</summary>
     public static string SitesUrl(string input)
     {

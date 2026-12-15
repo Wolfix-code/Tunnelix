@@ -154,6 +154,7 @@ public sealed class DiscoverView : UserControl
             var err = await RefreshMirrorsAsync(new[] { src });
             SetFetchUi(err == null ? $"{S.Mirrors.Count} mirrors saved – click Mirrors to pick one." : "Mirror list failed: " + err);
         });
+        m.Item("✓  Test mirrors – remove unavailable ones…", () => MirrorsDialog.Show(TopLevel.GetTopLevel(this) as Window, core, Pick));
         m.Separator();
         m.Item("www.vpngate.net  ·  official site (Japan)", () => Pick("https://www.vpngate.net/en/"), check: cur.Equals("https://www.vpngate.net/en", StringComparison.OrdinalIgnoreCase));
         foreach (var mi in S.Mirrors)

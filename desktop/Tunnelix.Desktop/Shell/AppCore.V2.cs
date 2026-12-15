@@ -92,24 +92,12 @@ public sealed partial class AppCore
 
     public void RefreshV2()
     {
+        // v2.2: the stored order is shown as is – sorting is a one-time action (sort menu), so testing or
+        // connecting never reshuffles the list
         IEnumerable<V2Server> q = V2.Servers.Where(Matches);
-        q = Settings.V2Sort switch
-        {
-            0 => q.OrderBy(DelayKey).ThenBy(PingKey),
-            1 => q.OrderBy(PingKey),
-            2 => q.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase),
-            3 => q.OrderBy(s => Countries.NameForCode(s.CountryCode) is { Length: > 0 } n ? n : "~").ThenBy(DelayKey),
-            4 => q.OrderBy(s => s.Protocol).ThenBy(DelayKey),
-            5 => q.OrderByDescending(s => s.DlKbps).ThenBy(DelayKey),
-            _ => q,
-        };
+        // v2.2: the list order never changes on connect – the connected server stays where it is
         v2View = q.ToList();
         var st = Tunnel.State;
-        if (st != VpnState.Disconnected && Tunnel.V2 is { } cur)
-        {
-            int at = v2View.FindIndex(x => x.Id == cur.Id);
-            if (at > 0) { var it = v2View[at]; v2View.RemoveAt(at); v2View.Insert(0, it); }
-        }
         var selId = V2.Selected()?.Id;
         var rows = new List<ServerRow>(v2View.Count);
         foreach (var s in v2View)
@@ -257,6 +245,112 @@ public sealed partial class AppCore
         AddV2Text(t, false);
     }
 
+    // ------------------------------------------------------------------ v2.2: QR codes, manual entry, editing
+
+    public void V2QrMenu(Control anchor)
+    {
+        var m = new MenuBuilder();
+        if (QrReader.CanScanScreen) m.Item("Scan the screen for QR codes", ScanQrScreen);
+        m.Item("QR code from an image file…", ScanQrFiles);
+        m.Item("QR code from the clipboard (image)", ScanQrClipboard);
+        m.Separator();
+        m.Item("Add a server by hand…", AddV2Manual);
+        m.ShowBelow(anchor);
+    }
+
+    async void ScanQrScreen()
+    {
+        var w = Window;
+        var prev = w?.WindowState ?? WindowState.Normal;
+        List<string> codes = new();
+        try
+        {
+            // the QR code is usually behind Tunnelix (browser, messenger): step aside while the screen is read
+            if (w != null) w.WindowState = WindowState.Minimized;
+            await Task.Delay(450);
+            codes = await Task.Run(QrReader.ScanScreen);
+        }
+        catch (Exception e) { Log.W("Screen scan failed: " + e.Message); }
+        finally { if (w != null) { w.WindowState = prev == WindowState.Minimized ? WindowState.Normal : prev; w.Activate(); } }
+        AddQrCodes(codes, "on the screen – show the QR code fully and try again");
+    }
+
+    async void ScanQrFiles()
+    {
+        var files = await OpenFiles("Choose QR code images", "Images", new[] { "*.png", "*.jpg", "*.jpeg", "*.bmp", "*.gif", "*.webp" }, multi: true);
+        if (files.Count == 0) return;
+        var codes = await Task.Run(() =>
+        {
+            var all = new List<string>();
+            foreach (var f in files)
+            {
+                try { all.AddRange(QrReader.DecodeFile(f)); }
+                catch (Exception e) { Log.W($"QR code: cannot read {Path.GetFileName(f)}: {e.Message}"); }
+            }
+            return all;
+        });
+        AddQrCodes(codes, files.Count == 1 ? "in the picture" : "in the pictures");
+    }
+
+    async void ScanQrClipboard()
+    {
+        Avalonia.Media.Imaging.Bitmap? bmp = null;
+        try { if (Clipboard is { } c) bmp = await Avalonia.Input.Platform.ClipboardExtensions.TryGetBitmapAsync(c); }
+        catch (Exception e) { Log.D("Clipboard image: " + e.Message); }
+        if (bmp == null) { Toast("The clipboard holds no picture – copy a QR code image first (for example right-click → Copy image)."); return; }
+        List<string> codes;
+        try { codes = await Task.Run(() => QrReader.Decode(bmp)); }
+        finally { bmp.Dispose(); }
+        AddQrCodes(codes, "in the clipboard picture");
+    }
+
+    async void AddQrCodes(List<string> codes, string where)
+    {
+        if (codes.Count == 0) { Toast($"No QR code found {where}."); return; }
+        Log.I($"QR code: {codes.Count} code(s) read");
+        var one = codes[0].Trim();
+        if (codes.Count == 1 && !V2Link.LooksLikeLink(one) && Uri.TryCreate(one, UriKind.Absolute, out var su) && su.Scheme is "http" or "https")
+        {
+            if (V2.Subs.Any(x => string.Equals(x.Url.Trim(), one, StringComparison.OrdinalIgnoreCase))) { Toast("This subscription is already added."); return; }
+            bool http = su.Scheme == "http";
+            if (!await Dialogs.Confirm(Window, $"Add the subscription {su.Host}?",
+                    http ? "The QR code holds an http:// subscription. http:// is not encrypted: anyone on the network path can read or change the server list."
+                         : "The QR code holds a subscription address. Its servers are downloaded now and on every update.",
+                    "Add", danger: http)) return;
+            if (AddSubscription(su.Host, one, allowHttp: http) is { } err) Toast(err);
+            else Log.I($"Subscription added from a QR code: {su.Host}");
+            return;
+        }
+        var text = string.Join("\n", codes);
+        var (ok, _, _) = V2Link.ParseMany(text);
+        if (ok.Count == 0 && !codes.Any(V2Link.LooksLikeLink)) { Toast("The QR code holds no V2Ray share link."); return; }
+        AddV2Text(text, false);
+    }
+
+    async void AddV2Manual()
+    {
+        var s = new V2Server { Protocol = "vless", Port = 443, Network = "tcp", Security = "tls", Encryption = "none" };
+        if (!await V2EditDialog.Show(Window, this, s, isNew: true)) return;
+        if (V2.Servers.Any(x => x.Key == s.Key)) { Toast("This server is already in the list."); return; }
+        var group = V2.Subs.FirstOrDefault(x => x.Id == SubFilter && x.Url.Length == 0);
+        s.SubId = group?.Id ?? "";
+        V2.Servers.Add(s);
+        if (V2.SelectedId.Length == 0) V2.SelectedId = s.Id;
+        V2.Save(); V2.GeoLookup(new[] { s });
+        Toast($"{s.Name} added.");
+        RefreshV2(); UpdateHero();
+        if (v2Rows.TryGetValue(s.Id, out var row)) Window?.HomePage.ScrollToRow(row);
+    }
+
+    async void EditV2(V2Server s)
+    {
+        if (!await V2EditDialog.Show(Window, this, s, isNew: false)) return;
+        V2.Save(); V2.GeoLookup(new[] { s });
+        RefreshV2(); UpdateHero();
+        if (V2.Servers.Any(x => x.Id != s.Id && x.Key == s.Key)) Toast("Saved. Another server in the list has the same settings.");
+        else Toast(Tunnel.IsActive && Tunnel.V2?.Id == s.Id ? "Saved – reconnect to use the changes." : "Saved.");
+    }
+
     // ------------------------------------------------------------------ menus
 
     public void V2TestMenu(Control anchor)
@@ -300,15 +394,34 @@ public sealed partial class AppCore
     public void V2SortMenu(Control anchor)
     {
         var m = new MenuBuilder(checks: true);
-        void Add(int id, string text) => m.Item(text, () => { Settings.V2Sort = id; Save(); RefreshV2(); }, check: Settings.V2Sort == id);
+        void Add(int id, string text) => m.Item(text, () => SortV2Once(id));
         Add(0, "Lowest real delay first");
         Add(1, "Lowest ping first");
         Add(2, "Name (A–Z)");
         Add(3, "Country (A–Z)");
         Add(4, "Protocol");
         Add(5, "Fastest download first (speed test)");
-        Add(-1, "Import order");
         m.ShowBelow(anchor);
+    }
+
+    /** v2.2: sorts the saved list once (stable); afterwards the order stays until the user sorts or moves again. */
+    void SortV2Once(int id)
+    {
+        IEnumerable<V2Server> q = V2.Servers;
+        q = id switch
+        {
+            0 => q.OrderBy(DelayKey).ThenBy(PingKey),
+            1 => q.OrderBy(PingKey),
+            2 => q.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase),
+            3 => q.OrderBy(s => Countries.NameForCode(s.CountryCode) is { Length: > 0 } n ? n : "~").ThenBy(DelayKey),
+            4 => q.OrderBy(s => s.Protocol).ThenBy(DelayKey),
+            5 => q.OrderByDescending(s => s.DlKbps).ThenBy(DelayKey),
+            _ => q,
+        };
+        var sorted = q.ToList();               // same list object – other code may hold a reference to it
+        V2.Servers.Clear(); V2.Servers.AddRange(sorted);
+        Settings.V2Sort = -1;
+        V2.Save(); Save(); RefreshV2();
     }
 
     public void V2MoreMenu(Control anchor)
@@ -347,6 +460,7 @@ public sealed partial class AppCore
         m.Item("Copy share link", () => CopyText(s.Link.Length > 0 ? s.Link : V2Link.ToLink(s), "Link copied."));
         m.Item("Show QR code…", () => QrDialog.Show(Window, this, s.Name, s.Link.Length > 0 ? s.Link : V2Link.ToLink(s)));
         m.Item("Copy address", () => CopyText(s.Address));
+        m.Item("Edit…", () => EditV2(s));
         m.Item("Rename…", async () =>
         {
             var name = await Dialogs.Prompt(Window, "Rename server", "Name", s.Name);

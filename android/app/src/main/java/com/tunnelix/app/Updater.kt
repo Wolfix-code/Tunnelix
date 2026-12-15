@@ -100,7 +100,8 @@ class UpdateProvider : ContentProvider() {
     }
 
     override fun onCreate() = true
-    override fun getType(uri: Uri) = "application/vnd.android.package-archive"
+    // v2.2: also hands out the QR code picture of a shared V2Ray server
+    override fun getType(uri: Uri) = if (uri.lastPathSegment?.endsWith(".png") == true) "image/png" else "application/vnd.android.package-archive"
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
         ParcelFileDescriptor.open(file(uri) ?: throw java.io.FileNotFoundException(uri.toString()), ParcelFileDescriptor.MODE_READ_ONLY)
 

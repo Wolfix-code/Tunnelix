@@ -119,6 +119,14 @@ object V2Store {
         return AddResult(fresh.size, r.ok.size - fresh.size, r.unsupported, r.bad)
     }
 
+    /** v2.2: a server entered by hand (editor) – added at the top like pasted links. */
+    fun addServer(s: V2Server) {
+        synchronized(this) { list.add(0, s); if (selectedId.isEmpty()) selectedId = s.id }
+        changed()
+    }
+
+    fun lookupCountry(id: String) = geoLookup(listOf(id))
+
     fun update(s: V2Server) {
         synchronized(this) { val i = list.indexOfFirst { it.id == s.id }; if (i < 0) return; list[i] = s }
         changed()

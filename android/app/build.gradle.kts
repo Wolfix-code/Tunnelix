@@ -73,6 +73,8 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation(files("libs/libv2ray.aar"))
+    // QR codes: share V2Ray servers / read them with the camera or from a picture (Apache-2.0)
+    implementation("com.google.zxing:core:3.5.4")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.13")
 }

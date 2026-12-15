@@ -169,14 +169,13 @@ class V2Pages(private val a: MainActivity, private val prefs: Prefs) {
         val all = V2Store.all().let { l -> when (sf) { "" -> l; "-" -> l.filter { it.subId.isEmpty() }; else -> l.filter { it.subId == sf } } }
         val q = search.text.toString().trim().lowercase()
         val activeId = if (VpnHub.kind == "v2" && VpnHub.state != VpnState.DISCONNECTED) VpnHub.serverId else ""
-        var items = all.filter { s ->
+        val items = all.filter { s ->
             (protoFilter.isEmpty() || s.protocol == protoFilter) &&
                 (!workingOnly || s.delayMs > 0 || s.id == activeId) &&
                 (q.isEmpty() || s.name.lowercase().contains(q) || s.host.lowercase().contains(q) || s.protocolLabel.lowercase().contains(q) ||
                     s.transportLabel.lowercase().contains(q) || s.countryCode == q || s.country.lowercase().contains(q))
         }
-        // the connected server stays on top
-        if (activeId.isNotEmpty()) { val i = items.indexOfFirst { it.id == activeId }; if (i > 0) items = listOf(items[i]) + items.filterIndexed { j, _ -> j != i } }
+        // v2.2: the order never changes on connect – the connected server stays where it is
         adapter.items = items
         adapter.notifyDataSetChanged()
         count.text = if (items.size == all.size) all.size.toString() else "${items.size} / ${all.size}"
@@ -270,9 +269,19 @@ class V2Pages(private val a: MainActivity, private val prefs: Prefs) {
         val m = PopupMenu(ctx, anchor)
         m.menu.add(0, 0, 0, "Paste from clipboard")
         m.menu.add(0, 1, 1, "Type or paste links…")
-        m.menu.add(0, 2, 2, "Subscriptions…")
+        m.menu.add(0, 3, 2, "Scan QR code")
+        m.menu.add(0, 4, 2, "QR code from a picture…")
+        m.menu.add(0, 5, 2, "Add a server by hand…")
+        m.menu.add(0, 2, 3, "Subscriptions…")
         m.setOnMenuItemClickListener {
-            when (it.itemId) { 0 -> pasteClipboard(); 1 -> linksDialog(); 2 -> a.openDiscover("v2") }
+            when (it.itemId) {
+                0 -> pasteClipboard(); 1 -> linksDialog(); 2 -> a.openDiscover("v2")
+                3 -> try { a.startActivityForResult(android.content.Intent(a, QrScanActivity::class.java), MainActivity.REQ_QR_SCAN) } catch (e: Exception) { a.toast("Cannot open the camera: ${e.message}") }
+                4 -> try {
+                    a.startActivityForResult(android.content.Intent(android.content.Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(android.content.Intent.CATEGORY_OPENABLE), MainActivity.REQ_QR_IMAGE)
+                } catch (e: Exception) { a.toast("No picture picker available") }
+                5 -> editDialog(null)
+            }
             true
         }
         m.show()
@@ -343,7 +352,9 @@ class V2Pages(private val a: MainActivity, private val prefs: Prefs) {
         m.menu.add(0, 2, 2, "Ping test")
         m.menu.add(0, 7, 2, "Download speed test")
         m.menu.add(0, 3, 3, "Copy share link")
+        m.menu.add(0, 8, 3, "Show QR code")
         m.menu.add(0, 4, 4, "Details")
+        m.menu.add(0, 9, 4, "Edit")
         m.menu.add(0, 5, 5, "Rename")
         m.menu.add(0, 6, 6, "Delete")
         m.setOnMenuItemClickListener {
@@ -356,6 +367,8 @@ class V2Pages(private val a: MainActivity, private val prefs: Prefs) {
                 4 -> details(s)
                 5 -> rename(s)
                 6 -> a.confirm("Delete ${s.name}?", "Delete") { V2Store.remove(listOf(s.id)) }
+                8 -> qrDialog(s)
+                9 -> editDialog(s)
             }
             true
         }
@@ -392,6 +405,228 @@ class V2Pages(private val a: MainActivity, private val prefs: Prefs) {
         btns.addView(Ui.button(ctx, "Save", R.drawable.ic_check) { s.name = et.text.toString().trim().ifEmpty { s.name }; V2Store.update(s); d.dismiss() }, lp(WC, WC, l = 10))
         v.addView(btns, lp(MP, WC, t = 18))
         showDialog(d, v)
+    }
+
+    // =================================================================== v2.2: QR codes, manual entry, editing
+
+    /** Text read from QR codes (camera or picture): share links, or one subscription address. */
+    fun addQrCodes(codes: List<String>, where: String) {
+        if (codes.isEmpty()) { a.toast("No QR code found${if (where.isNotEmpty()) " $where" else ""}"); return }
+        VpnHub.i("QR code: ${codes.size} code(s) read")
+        val one = codes[0].trim()
+        if (codes.size == 1 && !V2Link.looksLikeLink(one) && (one.startsWith("https://", true) || one.startsWith("http://", true))) {
+            val host = runCatching { java.net.URL(one).host }.getOrNull()
+            if (host.isNullOrEmpty()) { a.toast("The QR code holds no V2Ray share link"); return }
+            if (V2Store.subs().any { it.url.trim().equals(one, true) }) { a.toast("This subscription is already added"); return }
+            val add = {
+                val sub = V2Store.addSub(host, one)
+                VpnHub.i("Subscription added from a QR code: $host")
+                a.toast("Subscription $host added – downloading…")
+                Thread {
+                    val msg = V2Store.updateSub(sub.id, prefs)
+                    a.runOnUiThread { a.toast(msg); refreshSubsIfShown() }
+                }.start()
+            }
+            if (one.startsWith("http://", true))
+                a.confirm("The QR code holds an http:// subscription ($host). http:// is not encrypted: anyone on the network path can read or change the server list. Add it anyway?", "Add") { add() }
+            else a.confirm("Add the subscription $host from the QR code?", "Add") { add() }
+            return
+        }
+        val text = codes.joinToString("\n")
+        if (V2Link.parseMany(text).ok.isEmpty() && codes.none { V2Link.looksLikeLink(it) }) { a.toast("The QR code holds no V2Ray share link"); return }
+        addText(text)
+    }
+
+    private fun refreshSubsIfShown() { runCatching { refreshSubs() } }
+
+    private fun linkOf(s: V2Server) = s.link.ifEmpty { V2Link.toLink(s) }
+
+    private fun qrDialog(s: V2Server) {
+        val link = linkOf(s)
+        val bmp = try { Qr.encode(link, 900) } catch (e: Exception) { a.toast("QR code: ${e.message}"); return }
+        val d = Dialog(ctx)
+        val v = Ui.vbox(ctx, 22).apply { background = Ui.round(p.surface, 26f, p.stroke, 1f) }
+        v.addView(Ui.title(ctx, s.name, 19f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+        v.addView(Ui.text(ctx, "${s.protocolLabel} · ${s.transportLabel} · scan with another Tunnelix or V2Ray app", 12.5f, p.dim), lp(MP, WC, t = 4))
+        val img = ImageView(ctx).apply {
+            setImageBitmap(bmp); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER
+            background = Ui.round(Color.WHITE, 16f); setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        v.addView(img, lp(MP, WC, t = 14))
+        v.addView(Ui.text(ctx, link, 11f, p.faint, mono = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.MIDDLE }, lp(MP, WC, t = 10))
+        v.addView(Ui.text(ctx, "Anyone who sees this code can use the server.", 12f, p.orange), lp(MP, WC, t = 6))
+        val btns = Ui.hbox(ctx).apply { gravity = Gravity.END }
+        btns.addView(Ui.button(ctx, "Close", primary = false) { d.dismiss() })
+        btns.addView(Ui.button(ctx, "Copy link", primary = false) { a.copy(link) }, lp(WC, WC, l = 8))
+        btns.addView(Ui.button(ctx, "Share", R.drawable.ic_link) { shareQr(bmp, s.name) }, lp(WC, WC, l = 8))
+        v.addView(btns, lp(MP, WC, t = 16))
+        showDialog(d, v)
+        d.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
+    }
+
+    /** Shares the QR picture (through the app's own file provider – no storage permission needed). */
+    private fun shareQr(bmp: android.graphics.Bitmap, name: String) {
+        try {
+            val dir = java.io.File(ctx.cacheDir, "updates").apply { mkdirs() }
+            val f = java.io.File(dir, "tunnelix-qr.png")
+            f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            val uri = android.net.Uri.parse("content://${ctx.packageName}.updates/${f.name}")
+            val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("image/png")
+                .putExtra(android.content.Intent.EXTRA_STREAM, uri).putExtra(android.content.Intent.EXTRA_SUBJECT, name)
+                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            a.startActivity(android.content.Intent.createChooser(i, "Share QR code"))
+        } catch (e: Exception) { a.toast("Cannot share: ${e.message}") }
+    }
+
+    /** Field-by-field editor; [orig] null = new server added by hand. Only fields that matter for the choices are shown. */
+    private fun editDialog(orig: V2Server?) {
+        val isNew = orig == null
+        val s = orig?.copy() ?: V2Server(protocol = "vless", port = 443, network = "tcp", security = "tls", encryption = "none")
+        val protos = listOf("vless" to "VLESS", "vmess" to "VMess", "trojan" to "Trojan", "ss" to "Shadowsocks", "hysteria2" to "Hysteria2")
+        val nets = listOf("tcp" to "TCP", "ws" to "WebSocket", "grpc" to "gRPC", "httpupgrade" to "HTTPUpgrade", "xhttp" to "XHTTP", "kcp" to "mKCP")
+        val secs = listOf("none" to "None", "tls" to "TLS", "reality" to "REALITY")
+        var proto = s.protocol.takeIf { pr -> protos.any { it.first == pr } } ?: "vless"
+        var net = s.network.takeIf { n -> nets.any { it.first == n } } ?: "tcp"
+        var sec = s.security.takeIf { x -> secs.any { it.first == x } } ?: "none"
+
+        val d = Dialog(ctx)
+        val outer = Ui.vbox(ctx, 22).apply { background = Ui.round(p.surface, 26f, p.stroke, 1f) }
+        outer.addView(Ui.title(ctx, if (isNew) "Add V2Ray server" else "Edit V2Ray server", 20f))
+        if (!isNew && s.subId.isNotEmpty() && !V2Store.sub(s.subId)?.url.isNullOrBlank())
+            outer.addView(Ui.text(ctx, "From the subscription \"${V2Store.subName(s.subId)}\" – its next update brings back the original server.", 12.5f, p.orange), lp(MP, WC, t = 4))
+        val form = Ui.vbox(ctx)
+        val sv = ScrollView(ctx).apply { isVerticalScrollBarEnabled = false; addView(form) }
+
+        class F(val block: View, val et: EditText, val show: () -> Boolean)
+        val fields = ArrayList<F>()
+        val blocks = ArrayList<Pair<View, () -> Boolean>>()
+        fun std() = proto == "vless" || proto == "vmess" || proto == "trojan"
+        fun block(caption: String, content: View): LinearLayout = Ui.vbox(ctx).apply {
+            addView(Ui.caption(ctx, caption), lp(MP, WC, t = 12, b = 6)); addView(content)
+        }
+        fun field(caption: String, value: String, hint: String = "", numeric: Boolean = false, show: () -> Boolean = { true }): EditText {
+            val et = Ui.input(ctx, hint, value, if (numeric) InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+            val b = block(caption, et); form.addView(b); fields += F(b, et, show); return et
+        }
+        lateinit var update: () -> Unit
+        fun chooser(caption: String, items: () -> List<Pair<String, String>>, get: () -> String, set: (String) -> Unit, show: () -> Boolean): TextView {
+            val tv = Ui.text(ctx, "", 15f, p.text).apply {
+                setPadding(dp(14), dp(12), dp(14), dp(12)); background = Ui.ripple(Ui.round(p.surface2, 14f, p.stroke, 1f), 14f)
+                setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.ic_arrow_downward, 0); compoundDrawablePadding = dp(8)
+                compoundDrawablesRelative[2]?.setTint(p.dim)
+            }
+            tv.setOnClickListener {
+                val m = PopupMenu(ctx, tv)
+                val list = items()
+                list.forEachIndexed { i, (_, label) -> m.menu.add(0, i, i, label) }
+                m.setOnMenuItemClickListener { mi -> set(list[mi.itemId].first); update(); true }
+                m.show()
+            }
+            val b = block(caption, tv); form.addView(b); blocks += b to show
+            tv.tag = { tv.text = items().firstOrNull { it.first == get() }?.second ?: get() }
+            return tv
+        }
+        val protoTv = chooser("Protocol", { protos }, { proto }, { proto = it }, { true })
+        val name = field("Name", s.name, "My server")
+        val host = field("Address", s.host, "example.com or 1.2.3.4")
+        val port = field("Port", s.port.toString(), "443", numeric = true)
+        val ports = field("Port hopping", s.ports, "20000-30000,443 (optional)") { proto == "hysteria2" }
+        val user = field("UUID", s.user, "")
+        val userCaption = (user.parent as LinearLayout).getChildAt(0) as TextView
+        val encryption = field("Encryption", s.encryption, "none") { proto == "vless" }
+        val flow = field("Flow", s.flow, "xtls-rprx-vision (optional)") { proto == "vless" && net == "tcp" && sec != "none" }
+        val method = field("Cipher", s.method, "") { proto == "ss" || proto == "vmess" }
+        val alterId = field("Alter ID", s.alterId.toString(), "0", numeric = true) { proto == "vmess" }
+        val netTv = chooser("Transport", { nets }, { net }, { net = it }, { std() })
+        val headerType = field("Header type", s.headerType, "none / http") { std() && (net == "tcp" || net == "kcp") }
+        val hostHeader = field("Host header", s.hostHeader, "(optional)") { std() && net in setOf("tcp", "ws", "httpupgrade", "xhttp") }
+        val path = field("Path", s.path, "/") { std() && net in setOf("ws", "httpupgrade", "xhttp") }
+        val serviceName = field("Service name", s.serviceName, "") { std() && net == "grpc" }
+        val mode = field("Mode", s.mode, "(optional)") { std() && (net == "grpc" || net == "xhttp") }
+        val extra = field("Extra (XHTTP)", s.extra, "JSON (optional)") { std() && net == "xhttp" }
+        val seed = field("Seed (mKCP)", s.seed, "(optional)") { std() && net == "kcp" }
+        val secTv = chooser("Security", { if (proto == "vmess") secs.take(2) else secs }, { sec }, { sec = it }, { std() })
+        val sni = field("SNI", s.sni, "(optional)") { proto == "hysteria2" || std() && sec != "none" }
+        val alpn = field("ALPN", s.alpn, "h2,http/1.1 (optional)") { proto == "hysteria2" || std() && sec == "tls" }
+        val fp = field("Fingerprint", s.fingerprint, "chrome (optional)") { std() && sec != "none" }
+        val pbk = field("Public key (pbk)", s.publicKey, "") { std() && sec == "reality" }
+        val sid = field("Short ID (sid)", s.shortId, "(optional)") { std() && sec == "reality" }
+        val spx = field("SpiderX (spx)", s.spiderX, "(optional)") { std() && sec == "reality" }
+        val pqv = field("ML-DSA-65 verify (pqv)", s.mldsa65Verify, "(optional)") { std() && sec == "reality" }
+        val ech = field("ECH config", s.ech, "(optional)") { std() && sec == "tls" }
+        val obfs = field("Obfs", s.obfs, "salamander (optional)") { proto == "hysteria2" }
+        val obfsPass = field("Obfs password", s.obfsPassword, "(optional)") { proto == "hysteria2" }
+        val pin = field("Pinned certificate", s.pinSha256, "hex SHA-256 (optional)") { proto == "hysteria2" || std() && sec == "tls" }
+        var insecure = s.insecure
+        val insecureRow = a.settingRow("Allow insecure certificate", "Skips the certificate check. Only for servers you trust.", Toggle(ctx, insecure) { insecure = it }, compact = true)
+        form.addView(insecureRow)
+        update = {
+            if (proto == "vmess" && sec == "reality") sec = "tls"
+            for (tv in listOf(protoTv, netTv, secTv)) @Suppress("UNCHECKED_CAST") (tv.tag as () -> Unit)()
+            for ((b, show) in blocks) b.visibility = if (show()) View.VISIBLE else View.GONE
+            for (f in fields) f.block.visibility = if (f.show()) View.VISIBLE else View.GONE
+            insecureRow.visibility = if (proto == "hysteria2" || std() && sec == "tls") View.VISIBLE else View.GONE
+            userCaption.text = (if (proto == "vless" || proto == "vmess") "UUID" else "Password").uppercase()
+            method.hint = if (proto == "ss") "aes-128-gcm, chacha20-ietf-poly1305 …" else "auto"
+        }
+        update()
+        outer.addView(sv, lp(MP, 0, 1f, t = 4))
+
+        fun err(et: EditText, msg: String): Boolean { et.error = msg; et.requestFocus(); return false }
+        fun save(): Boolean {
+            val h = host.text.toString().trim().trim('[', ']')
+            if (h.isEmpty() || h.contains(' ') || h.contains('/')) return err(host, "Enter a host name or IP")
+            val pt = port.text.toString().trim().toIntOrNull()
+            if (pt == null || pt !in 1..65535) return err(port, "1 – 65535")
+            if (user.text.isBlank()) return err(user, if (proto == "vless" || proto == "vmess") "Enter the UUID" else "Enter the password")
+            if (proto == "ss" && method.text.isBlank()) return err(method, "Enter the cipher")
+            val aid = if (proto == "vmess") alterId.text.toString().trim().ifEmpty { "0" }.toIntOrNull() ?: return err(alterId, "0 – 65535") else 0
+            val std = std()
+            val n = if (std) net else if (proto == "hysteria2") "hysteria" else "tcp"
+            val sc = if (std) sec else if (proto == "hysteria2") "tls" else "none"
+            if (sc == "reality" && pbk.text.isBlank()) return err(pbk, "REALITY needs the public key")
+            fun v(et: EditText) = if (fields.first { it.et === et }.show()) et.text.toString().trim() else ""
+            val hostChanged = !s.host.equals(h, true)
+            s.protocol = proto; s.host = h; s.port = pt; s.user = user.text.toString().trim()
+            s.name = name.text.toString().trim().ifEmpty { h }
+            s.ports = v(ports)
+            s.encryption = if (proto == "vless") v(encryption).ifEmpty { "none" } else "none"
+            s.flow = v(flow); s.method = v(method).ifEmpty { if (proto == "vmess") "auto" else "" }; s.alterId = aid
+            s.network = n; s.security = sc
+            s.headerType = v(headerType); s.hostHeader = v(hostHeader); s.path = v(path); s.serviceName = v(serviceName)
+            s.mode = v(mode); s.extra = v(extra); s.seed = v(seed)
+            s.sni = v(sni); s.alpn = v(alpn); s.fingerprint = v(fp)
+            s.publicKey = v(pbk); s.shortId = v(sid); s.spiderX = v(spx); s.mldsa65Verify = v(pqv); s.ech = v(ech)
+            s.obfs = v(obfs); s.obfsPassword = v(obfsPass); s.pinSha256 = v(pin)
+            s.insecure = insecureRow.visibility == View.VISIBLE && insecure
+            if (hostChanged) { s.countryCode = ""; s.country = "" }
+            s.pingMs = -1; s.delayMs = -1; s.dlKbps = -1; s.testedAt = 0
+            s.link = ""; s.link = V2Link.toLink(s)
+            val dup = V2Store.all().any { it.id != s.id && it.key == s.key }
+            if (isNew) {
+                if (dup) { a.toast("This server is already in the list"); return false }
+                val group = subFilter().takeIf { it.isNotEmpty() && it != "-" && V2Store.sub(it)?.url.isNullOrBlank() } ?: ""
+                s.subId = group
+                V2Store.addServer(s)
+                a.toast("${s.name} added")
+            } else {
+                V2Store.update(s)
+                a.toast(when {
+                    dup -> "Saved. Another server in the list has the same settings"
+                    VpnHub.kind == "v2" && VpnHub.state != VpnState.DISCONNECTED && VpnHub.serverId == s.id -> "Saved – reconnect to use the changes"
+                    else -> "Saved"
+                })
+            }
+            if (hostChanged || isNew) V2Store.lookupCountry(s.id)
+            return true
+        }
+        val btns = Ui.hbox(ctx).apply { gravity = Gravity.END }
+        btns.addView(Ui.button(ctx, "Cancel", primary = false) { d.dismiss() })
+        btns.addView(Ui.button(ctx, if (isNew) "Add" else "Save", R.drawable.ic_check) { if (save()) d.dismiss() }, lp(WC, WC, l = 10))
+        outer.addView(btns, lp(MP, WC, t = 14))
+        showDialog(d, outer)
+        d.window?.setLayout((a.resources.displayMetrics.widthPixels * 0.94f).toInt().coerceAtMost(dp(560)), (a.resources.displayMetrics.heightPixels * 0.86f).toInt())
+        d.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
     }
 
     private fun delayColor(ms: Int) = when { ms <= 0 -> p.red; ms < 700 -> p.green; ms < 1500 -> p.orange; else -> p.red }

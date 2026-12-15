@@ -148,6 +148,44 @@ object VpnGateFetcher {
 
     private fun hostOf(u: String) = try { URL(u).let { if (it.port > 0) "${it.host}:${it.port}" else it.host } } catch (_: Exception) { u }
 
+    /**
+     * v2.2: mirror test – is the site reachable and does it still serve a VPN Gate page? Returns the response time in ms;
+     * throws an IOException with a short reason (timeout, connection refused, HTTP status, not a VPN Gate page).
+     */
+    fun probe(url: String, proxy: Proxy? = null, proxyAuth: String? = null, timeoutMs: Int = 12000): Int {
+        val t0 = System.nanoTime()
+        var current = normalizeUrl(url)
+        try {
+            repeat(5) {
+                val c = (if (proxy != null) URL(current).openConnection(proxy) else URL(current).openConnection()) as HttpURLConnection
+                c.instanceFollowRedirects = false
+                c.connectTimeout = minOf(8000, timeoutMs); c.readTimeout = timeoutMs
+                c.setRequestProperty("User-Agent", UA)
+                c.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*")
+                c.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+                if (proxyAuth != null) c.setRequestProperty("Proxy-Authorization", "Basic $proxyAuth")
+                try {
+                    val code = c.responseCode
+                    if (code in 300..399) {
+                        current = URL(URL(current), c.getHeaderField("Location") ?: throw java.io.IOException("redirect without Location")).toString()
+                        return@repeat
+                    }
+                    if (code >= 400) throw java.io.IOException(if (code == 403) "blocked (403)" else "HTTP $code")
+                    val ms = ((System.nanoTime() - t0) / 1_000_000).toInt()
+                    // the title / logo is near the top: 256 KB is plenty and keeps the test light
+                    val buf = ByteArray(256 * 1024); var n = 0
+                    c.inputStream.use { st -> while (n < buf.size) { val k = st.read(buf, n, buf.size - n); if (k <= 0) break; n += k } }
+                    val text = String(buf, 0, n, Charsets.UTF_8)
+                    if (!text.contains("VPN Gate", true) && !text.contains("vpngate", true)) throw java.io.IOException("not a VPN Gate page")
+                    return maxOf(1, ms)
+                } finally { c.disconnect() }
+            }
+            throw java.io.IOException("too many redirects")
+        } catch (e: java.net.SocketTimeoutException) { throw java.io.IOException("timeout") }
+        catch (e: java.net.ConnectException) { throw java.io.IOException(if (e.message?.contains("refused", true) == true) "connection refused" else "no connection") }
+        catch (e: java.net.UnknownHostException) { throw java.io.IOException("host not found") }
+    }
+
     fun sitesUrl(input: String): String {
         val u = URL(normalizeUrl(input))
         val port = if (u.port > 0) ":${u.port}" else ""

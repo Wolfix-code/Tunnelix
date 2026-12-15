@@ -17,6 +17,7 @@ public sealed partial class AppCore
     public event Action? UpdateStatusChanged;
     /// <summary>The saved mirror list changed (Discover shows the count).</summary>
     public event Action? MirrorsChanged;
+    public void NotifyMirrorsChanged() => MirrorsChanged?.Invoke();
     bool updChecking, mirrorsBusy;
 
     void SetUpdateStatus(string s) { UpdateStatus = s; UpdateStatusChanged?.Invoke(); }

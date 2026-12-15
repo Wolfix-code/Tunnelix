@@ -63,7 +63,7 @@ import com.tunnelix.app.Ui.lp
 class MainActivity : Activity(), VpnHub.Listener {
 
     companion object {
-        const val REQ_VPN = 10; const val REQ_SAVE_LOG = 11; const val REQ_NOTIF = 12; const val REQ_OVPN = 13; const val REQ_SAVE_REQ = 14
+        const val REQ_VPN = 10; const val REQ_SAVE_LOG = 11; const val REQ_NOTIF = 12; const val REQ_OVPN = 13; const val REQ_SAVE_REQ = 14; const val REQ_QR_SCAN = 15; const val REQ_QR_IMAGE = 16
         /** v1.5: Home / Discover tabs. */
         val TABS = listOf(PROTO_SSTP, PROTO_L2TP, PROTO_OVPN, "v2")
         val TAB_LABELS = listOf("SSTP" to R.drawable.ic_vpn_key, "L2TP" to R.drawable.ic_lock, "OpenVPN" to R.drawable.ic_router, "V2Ray" to R.drawable.ic_flash_on)
@@ -1185,6 +1185,10 @@ class MainActivity : Activity(), VpnHub.Listener {
         mirrorLabel.text = if (n == 0) "no mirrors saved" else "$n mirrors · " + ago(prefs.mirrorsUpdated)
     }
 
+    /** v2.2: mirror test results until the app is closed – url key → ms (0 = testing, -1 = unavailable). */
+    private val mirrorResults = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val mirrorErrors = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     private fun mirrorLocationCode(loc: String) = Flags.codeForName(loc.substringBefore('(').trim()) ?: ""
 
     /** Bottom sheet: saved mirror sites (from sites.aspx), the official site, refresh and custom entry. */
@@ -1211,30 +1215,99 @@ class MainActivity : Activity(), VpnHub.Listener {
             }.start()
         }, 0.88f))
         v.addView(top)
+        // v2.2: mirror test – available / unavailable, delete unavailable ones one by one or all at once
+        val testRow = Ui.hbox(this)
+        val testInfo = Ui.text(this, "", 12.5f, p.dim)
+        testRow.addView(testInfo, lp(0, WC, 1f, r = 8))
+        val testBtn = Ui.button(this, "Test", R.drawable.ic_bolt, primary = false) {}
+        val deadBtn = Ui.button(this, "Delete unavailable", R.drawable.ic_delete, primary = false, danger = true) {}
+        testRow.addView(deadBtn, lp(WC, WC, r = 8))
+        testRow.addView(testBtn)
+        v.addView(testRow, lp(MP, WC, t = 12))
         val listBox = Ui.vbox(this)
         val sv = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(listBox) }
-        val all = ArrayList<com.tunnelix.core.VpnGateMirror>()
-        all += com.tunnelix.core.VpnGateMirror("https://www.vpngate.net/en/", "Official site (Japan)")
-        prefs.mirrors().forEach { m -> if (all.none { it.url.trimEnd('/') == m.url.trimEnd('/') }) all += m }
-        sub.text = if (prefs.mirrors().isEmpty()) "Tap ↻ to get the mirror list" else "${all.size - 1} saved · updated ${ago(prefs.mirrorsUpdated)}"
-        val cur = etUrl.text.toString().trim().trimEnd('/')
-        all.forEachIndexed { i, m ->
-            val sel = m.url.trimEnd('/') == cur
-            val row = Ui.hbox(this).apply {
-                setPadding(dp(12), dp(11), dp(12), dp(11))
-                background = Ui.ripple(Ui.round(if (sel) p.accent.alpha(if (p.dark) 0.14f else 0.08f) else Color.TRANSPARENT, 14f, if (sel) p.accent else Color.TRANSPARENT, 1.4f), 14f)
-            }
-            row.addView(Ui.flag(this, if (i == 0) "JP" else mirrorLocationCode(m.location), 28, 19))
-            val col = Ui.vbox(this)
-            col.addView(Ui.text(this, m.url.removeSuffix("/en/").removeSuffix("/"), 14f, p.text, bold = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
-            col.addView(Ui.text(this, m.location.ifEmpty { "Mirror" }, 12f, p.dim).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, lp(MP, WC, t = 2))
-            row.addView(col, lp(0, WC, 1f, l = 12))
-            if (sel) row.addView(Ui.icon(this, R.drawable.ic_check_circle, p.accent, 20))
-            row.setOnClickListener { etUrl.setText(m.url); prefs.fetchUrl = m.url; d.dismiss() }
-            listBox.addView(row, lp(MP, WC, t = 2))
-            Anim.enter(row, (i.coerceAtMost(10) * 25).toLong(), 8f)
+        fun key(u: String) = u.trim().trimEnd('/').lowercase()
+        var animate = true
+        lateinit var render: () -> Unit
+        fun deleteMirrors(urls: Collection<String>) {
+            val ks = urls.map { key(it) }.toSet()
+            val left = prefs.mirrors().filter { key(it.url) !in ks }
+            prefs.mirrorList = left.joinToString("\n") { "${it.url}\t${it.location}" }
+            ks.forEach { mirrorResults.remove(it); mirrorErrors.remove(it) }
+            VpnHub.i("Mirrors: ${ks.size} deleted"); updateMirrorLabel(); render()
         }
-        v.addView(sv, lp(MP, 0, 1f, t = 12))
+        render = {
+            listBox.removeAllViews()
+            val all = ArrayList<com.tunnelix.core.VpnGateMirror>()
+            all += com.tunnelix.core.VpnGateMirror("https://www.vpngate.net/en/", "Official site (Japan)")
+            prefs.mirrors().forEach { m -> if (all.none { key(it.url) == key(m.url) }) all += m }
+            sub.text = if (prefs.mirrors().isEmpty()) "Tap ↻ to get the mirror list" else "${all.size - 1} saved · updated ${ago(prefs.mirrorsUpdated)}"
+            val cur = key(etUrl.text.toString())
+            all.forEachIndexed { i, m ->
+                val sel = key(m.url) == cur
+                val row = Ui.hbox(this).apply {
+                    setPadding(dp(12), dp(11), dp(6), dp(11))
+                    background = Ui.ripple(Ui.round(if (sel) p.accent.alpha(if (p.dark) 0.14f else 0.08f) else Color.TRANSPARENT, 14f, if (sel) p.accent else Color.TRANSPARENT, 1.4f), 14f)
+                }
+                row.addView(Ui.flag(this, if (i == 0) "JP" else mirrorLocationCode(m.location), 28, 19))
+                val col = Ui.vbox(this)
+                col.addView(Ui.text(this, m.url.removeSuffix("/en/").removeSuffix("/"), 14f, p.text, bold = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
+                col.addView(Ui.text(this, m.location.ifEmpty { "Mirror" }, 12f, p.dim).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, lp(MP, WC, t = 2))
+                val r = mirrorResults[key(m.url)]
+                if (r != null) col.addView(when {
+                    r == 0 -> Ui.text(this, "testing…", 12f, p.orange)
+                    r > 0 -> Ui.text(this, "✓ available · $r ms", 12f, p.green, bold = true)
+                    else -> Ui.text(this, "✗ unavailable · ${mirrorErrors[key(m.url)] ?: "no answer"}", 12f, p.red, bold = true)
+                }.apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, lp(MP, WC, t = 2))
+                row.addView(col, lp(0, WC, 1f, l = 12))
+                if (sel) row.addView(Ui.icon(this, R.drawable.ic_check_circle, p.accent, 20), lp(WC, WC, r = 4))
+                if (i > 0) row.addView(Ui.iconButton(this, R.drawable.ic_delete, p.red, Color.TRANSPARENT, 38) {
+                    confirm("Delete mirror ${m.url.removeSuffix("/en/").removeSuffix("/")}?", "Delete") { deleteMirrors(listOf(m.url)) }
+                })
+                row.setOnClickListener { etUrl.setText(m.url); prefs.fetchUrl = m.url; d.dismiss() }
+                listBox.addView(row, lp(MP, WC, t = 2))
+                if (animate) Anim.enter(row, (i.coerceAtMost(10) * 25).toLong(), 8f)
+            }
+            animate = false
+            val keys = all.map { key(it.url) }
+            val ok = keys.count { (mirrorResults[it] ?: 0) > 0 }
+            val bad = keys.count { (mirrorResults[it] ?: 0) < 0 }
+            val running = keys.any { mirrorResults[it] == 0 }
+            val dead = prefs.mirrors().filter { (mirrorResults[key(it.url)] ?: 0) < 0 }
+            testInfo.text = when {
+                running -> "Testing… up to 12 s per site"
+                ok + bad == 0 -> "Test which mirrors answer"
+                else -> "$ok available · $bad unavailable"
+            }
+            (testBtn.getChildAt(testBtn.childCount - 1) as TextView).text = if (running) "Testing…" else "Test"
+            testBtn.isEnabled = !running; testBtn.alpha = if (running) 0.6f else 1f
+            deadBtn.visibility = if (dead.isNotEmpty() && !running) View.VISIBLE else View.GONE
+            (deadBtn.getChildAt(deadBtn.childCount - 1) as TextView).text = "Delete ${dead.size}"
+            deadBtn.setOnClickListener {
+                confirm("Delete ${dead.size} unavailable mirror(s)? They come back if the mirror list still has them the next time it is refreshed.", "Delete") { deleteMirrors(dead.map { it.url }) }
+            }
+        }
+        testBtn.setOnClickListener {
+            val urls = (listOf("https://www.vpngate.net/en/") + prefs.mirrors().map { it.url }).distinctBy { key(it) }
+            urls.forEach { mirrorResults[key(it)] = 0; mirrorErrors.remove(key(it)) }
+            render()
+            val (proxy, auth) = fetchProxy()
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
+            val left = java.util.concurrent.atomic.AtomicInteger(urls.size)
+            for (u in urls) pool.execute {
+                val ms = try { com.tunnelix.core.VpnGateFetcher.probe(u, proxy, auth) } catch (e: Exception) { mirrorErrors[key(u)] = e.message ?: "no answer"; -1 }
+                runOnUiThread {
+                    mirrorResults[key(u)] = ms
+                    if (left.decrementAndGet() == 0) {
+                        VpnHub.i("Mirror test: ${urls.count { (mirrorResults[key(it)] ?: 0) > 0 }} available, ${urls.count { (mirrorResults[key(it)] ?: 0) < 0 }} unavailable")
+                    }
+                    if (d.isShowing) render()
+                }
+            }
+            pool.shutdown()
+        }
+        render()
+        v.addView(sv, lp(MP, 0, 1f, t = 8))
         // custom address
         v.addView(Ui.caption(this, "Custom address"), lp(MP, WC, t = 14, b = 6))
         val cr = Ui.hbox(this)
@@ -2422,6 +2495,21 @@ class MainActivity : Activity(), VpnHub.Listener {
                     openHome(PROTO_OVPN)
                     ovpnDialog(null, String(bytes, Charsets.UTF_8), name)
                 } catch (e: Exception) { toast("Import failed: ${e.message}") }
+            }
+            REQ_QR_SCAN -> {
+                val text = data?.getStringExtra(QrScanActivity.EXTRA_TEXT)
+                if (resultCode == RESULT_OK && !text.isNullOrBlank()) { openHome("v2"); v2.addQrCodes(listOf(text), "") }
+            }
+            REQ_QR_IMAGE -> {
+                val uri = data?.data ?: return
+                if (resultCode != RESULT_OK) return
+                Thread {
+                    val r = runCatching { Qr.decodeUri(this, uri) }
+                    runOnUiThread {
+                        r.onSuccess { openHome("v2"); v2.addQrCodes(it, "in the picture") }
+                            .onFailure { toast("Cannot read the picture: ${it.message}") }
+                    }
+                }.start()
             }
             REQ_SAVE_REQ -> {
                 val uri = data?.data ?: return

@@ -9,11 +9,22 @@
 - **Discover → L2TP/IPsec: multi-select import** like MS-SSTP – check boxes, *Select all*, *Unselect all*, *Add selected*
   and *Add all*. Double-click (desktop) adds one server; right-click (desktop) or long-press (Android) still offers *Check active*.
 - **Discover → Clear list** on the L2TP/IPsec and OpenVPN tabs too: empty the list, pick another mirror and fetch again.
+- **V2Ray QR codes** (all platforms): *Scan QR code* reads share links with the camera (Android) or from
+  the screen (Windows); a saved picture or screenshot works too (desktop: also the clipboard). A QR code
+  with a subscription address adds the subscription after confirmation. *Show QR code* shares a server.
+- **Edit V2Ray servers** (all platforms): *Edit* in the server menu; *Add a server by hand…* creates one without a link.
+- **Mirror test** (all platforms): shows which mirrors are available (with response time) or unavailable
+  (with the reason); unavailable mirrors can be deleted one by one or all at once.
 
 ### Changed
 - The VPN Gate fetch ticks only the protocol of the current tab (MS-SSTP, L2TP/IPsec or OpenVPN), unticks the others and
   presses *Refresh Servers List*; the status line and the log now say so.
 - `tools/setup-toolchains-linux.sh` installs the .NET 10 SDK.
+- Android asks for the camera permission only when the QR scanner is opened.
+
+### Fixed
+- Connecting no longer moves the server to the top of the list. The order changes only when you sort or
+  move servers yourself; desktop sorting is now a one-time action, as on Android.
 
 ## 2.1.1
 ### Changed

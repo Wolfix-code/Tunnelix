@@ -157,6 +157,7 @@ public partial class HomeView : UserControl
         On(ImportBtn, (c, _) => c.ImportOvpnFile());
         On(TestCancelBtn, (c, _) => c.CancelTest());
         On(V2PasteBtn, (c, _) => c.PasteV2FromClipboard());
+        On(V2QrBtn, (c, b) => c.V2QrMenu(b));
         On(V2TestBtn, (c, b) => c.V2TestMenu(b));
         On(V2SortBtn, (c, b) => c.V2SortMenu(b));
         On(V2MoreBtn, (c, b) => c.V2MoreMenu(b));
