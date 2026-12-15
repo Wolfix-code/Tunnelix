@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.2.0
 
 ### New
 - **Download speed test** (all platforms, SSTP, L2TP/IPsec, OpenVPN and V2Ray): the *Test* menu, the server menu and the
