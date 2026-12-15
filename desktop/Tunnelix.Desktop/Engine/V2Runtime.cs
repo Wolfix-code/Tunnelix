@@ -655,6 +655,54 @@ public sealed class V2Tester
         }
     }
 
+    // ------------------------------------------------------------------ v2.2: download speed
+    /// <summary>Download speed test, one server at a time: a private Xray instance (SOCKS5 inbound) → <see cref="SpeedTest"/>.</summary>
+    public void Speed(IReadOnlyList<V2Server> list, Action? then = null)
+    {
+        if (list.Count == 0) return;
+        Begin("speed", list.Count);
+        var my = cts!;
+        new Thread(() =>
+        {
+            try { RunSpeed(list, my); }
+            catch (Exception e) { LogHub.Instance.W("Speed test: " + e.Message); }
+            End(my, "speed");
+            if (!my.IsCancellationRequested) then?.Invoke();
+        }) { IsBackground = true, Name = "v2-speed" }.Start();
+    }
+
+    void RunSpeed(IReadOnlyList<V2Server> list, CancellationTokenSource my)
+    {
+        var opts = TestOptions();
+        var log = LogHub.Instance;
+        log.I($"V2Ray download speed test: {list.Count} server(s), one at a time…");
+        foreach (var s in list)
+        {
+            if (my.IsCancellationRequested) break;
+            Running[s.Id] = 1; Notify();
+            int kbps = -2;
+            try
+            {
+                if (s.Insecure && s.PinSha256.Length == 0 && s.Security == "tls") CertProbe.Prepare(s);
+                int port = FindBase(1);
+                using var x = new XrayProcess(XrayConfig.BuildTest(new[] { s }, port, opts), "speed");
+                current = x;
+                if (!x.WaitStarted(8000, my.Token)) throw new IOException(x.FailReason ?? "Xray did not start");
+                kbps = SpeedTest.Measure(new WebProxy($"socks5://127.0.0.1:{port}"), my.Token);
+                log.I($"Speed ✓ {s.Name} – {SpeedTest.Format(kbps)}");
+            }
+            catch (Exception e) when (!my.IsCancellationRequested) { log.W($"Speed ✗ {s.Name} – {e.Message}"); }
+            catch { }
+            finally { current = null; }
+            if (my.IsCancellationRequested) break;
+            s.DlKbps = kbps; s.TestedAt = DateTime.Now;
+            if (kbps > 0) Interlocked.Increment(ref ok);
+            Running.TryRemove(s.Id, out _); Interlocked.Increment(ref done);
+            Notify();
+        }
+        log.I($"V2Ray speed test finished: {ok}/{Total} servers measured");
+    }
+
     static int FindBase(int n)
     {
         var rnd = new Random();

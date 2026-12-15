@@ -189,12 +189,18 @@ class V2Pages(private val a: MainActivity, private val prefs: Prefs) {
         m.menu.add(0, 0, 0, "Smart test (ping → real delay)")
         m.menu.add(0, 1, 1, "Real delay – all shown")
         m.menu.add(0, 2, 2, "Ping (TCP) – all shown")
+        m.menu.add(0, 5, 2, "Download speed test – all shown")
+        m.menu.add(0, 6, 2, "Download speed test – working ✓ only")
         m.menu.add(0, 3, 3, "Remove failed servers")
         m.menu.add(0, 4, 4, "Clear test results")
         m.setOnMenuItemClickListener {
             val list = adapter.items
             when (it.itemId) {
                 0, 1, 2 -> if (list.isEmpty()) a.toast("No servers to test") else V2Tester.test(ctx, prefs, list, when (it.itemId) { 0 -> "smart"; 1 -> "delay"; else -> "ping" })
+                5, 6 -> {
+                    val l = if (it.itemId == 6) list.filter { s -> s.delayMs > 0 } else list
+                    if (l.isEmpty()) a.toast(if (it.itemId == 6) "No working servers – run Real delay first" else "No servers to test") else speedTest(l)
+                }
                 3 -> a.confirm("Remove every server whose last test failed?", "Remove") { a.toast("${V2Store.removeFailed()} server(s) removed") }
                 4 -> V2Store.clearTests()
             }
@@ -242,7 +248,7 @@ class V2Pages(private val a: MainActivity, private val prefs: Prefs) {
 
     private fun sortMenu(anchor: View) {
         val m = PopupMenu(ctx, anchor)
-        val opts = listOf("Lowest real delay", "Lowest ping", "Name", "Country", "Protocol")
+        val opts = listOf("Lowest real delay", "Lowest ping", "Name", "Country", "Protocol", "Fastest download (tested)")
         opts.forEachIndexed { i, s -> m.menu.add(0, i, i, s) }
         m.setOnMenuItemClickListener { item ->
             fun d(v: Int) = if (v > 0) v else Int.MAX_VALUE - (if (v == -1) 1 else 0)
@@ -251,6 +257,7 @@ class V2Pages(private val a: MainActivity, private val prefs: Prefs) {
                 1 -> compareBy { d(it.pingMs) }
                 2 -> compareBy { it.name.lowercase() }
                 3 -> compareBy<V2Server> { it.countryCode.ifEmpty { "zz" } }.thenBy { d(it.delayMs) }
+                5 -> compareByDescending<V2Server> { it.dlKbps }.thenBy { d(it.delayMs) }
                 else -> compareBy<V2Server> { it.protocol }.thenBy { d(it.delayMs) }
             })
             prefs.v2Sort = item.itemId
@@ -322,12 +329,19 @@ class V2Pages(private val a: MainActivity, private val prefs: Prefs) {
         d.show()
     }
 
+    private fun speedTest(list: List<V2Server>) {
+        if (VpnHub.state != VpnState.DISCONNECTED) a.toast("Tip: disconnect first – otherwise the test runs through the active VPN")
+        else a.toast("Downloading up to ${SpeedTest.MAX_MS / 1000} s per server, one server at a time")
+        V2Tester.test(ctx, prefs, list, "speed")
+    }
+
     private fun itemMenu(anchor: View, s: V2Server) {
         val m = PopupMenu(ctx, anchor)
         val connected = VpnHub.kind == "v2" && VpnHub.state != VpnState.DISCONNECTED && VpnHub.serverId == s.id
         m.menu.add(0, 0, 0, if (connected) "Disconnect" else "Connect")
         m.menu.add(0, 1, 1, "Real delay test")
         m.menu.add(0, 2, 2, "Ping test")
+        m.menu.add(0, 7, 2, "Download speed test")
         m.menu.add(0, 3, 3, "Copy share link")
         m.menu.add(0, 4, 4, "Details")
         m.menu.add(0, 5, 5, "Rename")
@@ -337,6 +351,7 @@ class V2Pages(private val a: MainActivity, private val prefs: Prefs) {
                 0 -> if (connected) V2VpnService.disconnect(a) else a.connectV2(s.id)
                 1 -> V2Tester.test(ctx, prefs, listOf(s), "delay")
                 2 -> V2Tester.test(ctx, prefs, listOf(s), "ping")
+                7 -> speedTest(listOf(s))
                 3 -> a.copy(s.link.ifEmpty { V2Link.toLink(s) })
                 4 -> details(s)
                 5 -> rename(s)
@@ -441,6 +456,8 @@ class V2Pages(private val a: MainActivity, private val prefs: Prefs) {
             if (active) h.badges.addView(Ui.badge(a, VpnHub.state.label.trimEnd('…'), activeCol))
             if (s.pingMs > 0) h.badges.addView(Ui.badge(a, "ping ${s.pingMs} ms", p.accent, R.drawable.ic_schedule))
             else if (s.pingMs == -2) h.badges.addView(Ui.badge(a, "no ping", p.red))
+            if (s.dlKbps > 0) h.badges.addView(Ui.badge(a, "↓ " + SpeedTest.format(s.dlKbps), p.green, R.drawable.ic_arrow_downward))
+            else if (s.dlKbps == -2) h.badges.addView(Ui.badge(a, "speed test failed", p.red, R.drawable.ic_arrow_downward))
             val sub = V2Store.subName(s.subId)
             if (sub.isNotEmpty()) h.badges.addView(Ui.text(a, sub, 11.5f, p.faint).apply { setSingleLine(true); setPadding(0, dp(4), 0, dp(4)) })
             h.badges.visibility = if (h.badges.childCount == 0) View.GONE else View.VISIBLE

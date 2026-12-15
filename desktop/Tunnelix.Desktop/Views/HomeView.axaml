@@ -126,8 +126,8 @@
           <Panel c:FlowBar.Min="120" Height="40">
             <TextBlock Text="{Binding SstpTitle}" FontSize="18.667" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
           </Panel>
-          <c:FlatButton Name="TestAllBtn" c:FlowBar.Right="True" Text="Test all" Glyph="{x:Static t:Glyph.Bolt}"
-                        ToolTip.Tip="Test every server in this tab (full handshake) and update the ✓ / ✗ marks" />
+          <c:FlatButton Name="TestAllBtn" c:FlowBar.Right="True" Text="Test" Glyph="{x:Static t:Glyph.Bolt}"
+                        ToolTip.Tip="Connection test (full handshake, ✓ / ✗ marks) or download speed test" />
           <c:FlatButton Name="SortBtn" c:FlowBar.Right="True" Text="Sort" Glyph="{x:Static t:Glyph.Sort}" ToolTip.Tip="Sort the list" />
           <c:FlatButton Name="MoreBtn" c:FlowBar.Right="True" Glyph="{x:Static t:Glyph.More}" Width="40" ToolTip.Tip="More actions" />
           <c:FlatButton Name="AddBtn" c:FlowBar.Right="True" Text="Add" Glyph="{x:Static t:Glyph.Add}" Kind="Primary" ToolTip.Tip="Add a server" />
@@ -175,7 +175,7 @@
           <c:FlatButton Name="V2PasteBtn" c:FlowBar.Right="True" Text="Paste" Glyph="{x:Static t:Glyph.Copy}" Kind="Primary"
                         ToolTip.Tip="Import vless:// vmess:// trojan:// ss:// hy2:// links from the clipboard" />
           <c:FlatButton Name="V2TestBtn" c:FlowBar.Right="True" Text="Test" Glyph="{x:Static t:Glyph.Bolt}"
-                        ToolTip.Tip="TCP ping / real delay through each server (runs in parallel, can be stopped)" />
+                        ToolTip.Tip="TCP ping / real delay (parallel) or download speed test (one at a time) – can be stopped" />
           <c:FlatButton Name="V2SortBtn" c:FlowBar.Right="True" Text="Sort" Glyph="{x:Static t:Glyph.Sort}" ToolTip.Tip="Sort the list" />
           <c:FlatButton Name="V2MoreBtn" c:FlowBar.Right="True" Glyph="{x:Static t:Glyph.More}" Width="40" ToolTip.Tip="More actions" />
         </c:FlowBar>

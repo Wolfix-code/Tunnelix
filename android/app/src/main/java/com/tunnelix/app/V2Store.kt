@@ -142,7 +142,8 @@ object V2Store {
 
     fun setPing(id: String, ms: Int) { synchronized(this) { list.firstOrNull { it.id == id }?.apply { pingMs = ms; testedAt = System.currentTimeMillis() } }; changed(light = true) }
     fun setDelay(id: String, ms: Int) { synchronized(this) { list.firstOrNull { it.id == id }?.apply { delayMs = ms; testedAt = System.currentTimeMillis() } }; changed(light = true) }
-    fun clearTests() { synchronized(this) { list.forEach { it.pingMs = -1; it.delayMs = -1; it.testedAt = 0 } }; changed() }
+    fun setSpeed(id: String, kbps: Int) { synchronized(this) { list.firstOrNull { it.id == id }?.apply { dlKbps = kbps; testedAt = System.currentTimeMillis() } }; changed(light = true) }
+    fun clearTests() { synchronized(this) { list.forEach { it.pingMs = -1; it.delayMs = -1; it.dlKbps = -1; it.testedAt = 0 } }; changed() }
     fun removeFailed(): Int {
         val n: Int
         synchronized(this) { val before = list.size; list.removeAll { it.delayMs == -2 || (it.delayMs == -1 && it.pingMs == -2) }; n = before - list.size

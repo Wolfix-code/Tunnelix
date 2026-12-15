@@ -105,6 +105,8 @@ class MainActivity : Activity(), VpnHub.Listener {
     private lateinit var fetchCount: TextView
     private lateinit var fetchBar: LinearLayout
     private lateinit var addSelectedLabel: TextView
+    private lateinit var addSelBtn: View
+    private lateinit var addAllBtn: View
     private val chips = ArrayList<TextView>()
     private var fetched: List<VpnGateServer> = emptyList()      // filtered + sorted view
     /** v1.5: raw fetch result per Discover tab (sstp / l2tp / ovpn). */
@@ -117,7 +119,7 @@ class MainActivity : Activity(), VpnHub.Listener {
     private val probeResults = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Boolean>>()
     private val probing: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private lateinit var discSubtitle: TextView
-    private lateinit var discRows: List<View>      // SSTP-only rows (only 443, select bar)
+    private lateinit var discRows: List<View>      // SSTP-only rows (only 443)
     private lateinit var discIpRow: View
     private lateinit var selectRow: View
     private lateinit var unselectBtn: TextView
@@ -433,7 +435,7 @@ class MainActivity : Activity(), VpnHub.Listener {
         }
         sh.addView(serverCount, lp(WC, WC, l = 8))
         sh.addView(View(this), lp(0, 1, 1f))
-        sh.addView(Anim.pressable(Ui.iconButton(this, R.drawable.ic_bolt, p.orange, sizeDp = 40) { testAll() }, 0.88f))
+        sh.addView(Anim.pressable(Ui.iconButton(this, R.drawable.ic_bolt, p.orange, sizeDp = 40) { v -> testMenu(v) }, 0.88f))
         sh.addView(Ui.space(this, 0), lp(dp(8), 1).apply { width = dp(8) })
         sh.addView(Anim.pressable(Ui.iconButton(this, R.drawable.ic_sort, p.text, sizeDp = 40) { v -> sortMenu(v) }, 0.88f))
         sh.addView(Ui.space(this, 0), lp(dp(8), 1).apply { width = dp(8) })
@@ -588,8 +590,8 @@ class MainActivity : Activity(), VpnHub.Listener {
         val v2Busy = V2Tester.isBusy
         val busy = Tester.total.get() > 0 && Tester.done.get() < Tester.total.get()
         Anim.show(testBanner, busy || v2Busy)
-        if (v2Busy) testBannerText.text = "${when (V2Tester.kind) { "ping" -> "Ping"; "delay" -> "Real delay"; else -> "Smart test" }}… ${V2Tester.done.get()}/${V2Tester.total.get()}  ·  ✓ ${V2Tester.ok.get()}"
-        else if (busy) testBannerText.text = "Testing servers… ${Tester.done.get()}/${Tester.total.get()}  ·  ✓ ${Tester.ok.get()}"
+        if (v2Busy) testBannerText.text = "${when (V2Tester.kind) { "ping" -> "Ping"; "delay" -> "Real delay"; "speed" -> "Download speed test"; else -> "Smart test" }}… ${V2Tester.done.get()}/${V2Tester.total.get()}  ·  ✓ ${V2Tester.ok.get()}"
+        else if (busy) testBannerText.text = "${if (Tester.speedRun) "Download speed test" else "Testing servers"}… ${Tester.done.get()}/${Tester.total.get()}  ·  ✓ ${Tester.ok.get()}"
     }
 
     private fun updateHero() {
@@ -675,16 +677,39 @@ class MainActivity : Activity(), VpnHub.Listener {
         } else SstpVpnService.connect(this, id)
     }
 
-    private fun testAll() {
+    /** v2.2: the ⚡ button – connection test or download speed test. */
+    private fun testMenu(anchor: View) {
+        if (Tester.total.get() > 0 && Tester.done.get() < Tester.total.get()) { Tester.cancel(); toast("Test cancelled"); return }
         val all = serverAdapter.items
         if (all.isEmpty()) { toast("No servers to test"); return }
-        if (Tester.total.get() > 0 && Tester.done.get() < Tester.total.get()) { Tester.cancel(); return }
-        Tester.test(prefs, all)
+        val working = all.filter { it.status == LastStatus.OK }
+        val m = PopupMenu(this, anchor)
+        m.menu.add(0, 0, 0, "Test connection (all ${all.size})")
+        m.menu.add(0, 1, 1, "Test unchecked only")
+        m.menu.add(0, 2, 2, "Download speed test (all ${all.size})")
+        if (working.isNotEmpty()) m.menu.add(0, 3, 3, "Download speed test – working ✓ only (${working.size})")
+        m.setOnMenuItemClickListener {
+            when (it.itemId) {
+                0 -> Tester.test(prefs, all)
+                1 -> all.filter { s -> s.status == LastStatus.UNKNOWN }.let { l -> if (l.isEmpty()) toast("Every server has been tested") else Tester.test(prefs, l) }
+                2 -> speedTest(all)
+                3 -> speedTest(working)
+            }
+            true
+        }
+        m.show()
+    }
+
+    private fun speedTest(list: List<ServerEntry>) {
+        if (list.isEmpty()) return
+        if (VpnHub.state != VpnState.DISCONNECTED) toast("Tip: disconnect first – otherwise the test runs through the active VPN")
+        else toast("Downloading up to ${SpeedTest.MAX_MS / 1000} s per server, one server at a time")
+        Tester.test(prefs, list, speed = true)
     }
 
     private fun sortMenu(anchor: View) {
         val m = PopupMenu(this, anchor)
-        val opts = listOf("Working first (✓)", "Speed – fastest", "Ping – lowest", "Name", "Country")
+        val opts = listOf("Working first (✓)", "Speed – fastest", "Ping – lowest", "Name", "Country", "Download speed (tested)")
         opts.forEachIndexed { i, s -> m.menu.add(0, i, i, s) }
         m.setOnMenuItemClickListener { item ->
             Store.sort(when (item.itemId) {
@@ -692,6 +717,7 @@ class MainActivity : Activity(), VpnHub.Listener {
                 1 -> compareByDescending { it.speedMbps }
                 2 -> compareBy { if (it.pingMs < 0) Int.MAX_VALUE else it.pingMs }
                 3 -> compareBy { it.name.lowercase() }
+                5 -> compareByDescending<ServerEntry> { it.dlKbps }.thenByDescending { it.speedMbps }
                 else -> compareBy<ServerEntry> { it.country.ifEmpty { Flags.nameFor(it.countryCode) } }.thenByDescending { it.speedMbps }
             })
             true
@@ -704,6 +730,7 @@ class MainActivity : Activity(), VpnHub.Listener {
         val connected = VpnHub.state != VpnState.DISCONNECTED && VpnHub.serverId == s.id
         m.menu.add(0, 0, 0, if (connected) "Disconnect" else "Connect")
         m.menu.add(0, 1, 1, "Test connection")
+        m.menu.add(0, 8, 1, "Download speed test")
         m.menu.add(0, 2, 2, "Edit")
         m.menu.add(0, 3, 3, if (s.protocol == PROTO_OVPN) "Copy profile (.ovpn)" else "Copy address")
         m.menu.add(0, 4, 4, "Move to top")
@@ -714,6 +741,7 @@ class MainActivity : Activity(), VpnHub.Listener {
             when (it.itemId) {
                 0 -> if (connected) SstpVpnService.disconnect(this) else connect(s.id)   // SSTP list
                 1 -> Tester.test(prefs, listOf(s))
+                8 -> speedTest(listOf(s))
                 2 -> editServer(s)
                 3 -> copy(if (s.protocol == PROTO_OVPN) (Store.readProfile(s.id) ?: s.address) else s.shownAddress)
                 4 -> Store.move(s.id, true)
@@ -800,6 +828,8 @@ class MainActivity : Activity(), VpnHub.Listener {
             Ui.setFlag(h.flag, s.countryCode)
             h.badges.removeAllViews()
             if (active) h.badges.addView(Ui.badge(this@MainActivity, VpnHub.state.label.trimEnd('…'), activeCol))
+            if (s.dlKbps > 0 && !active) h.badges.addView(Ui.badge(this@MainActivity, "↓ " + SpeedTest.format(s.dlKbps), p.green, R.drawable.ic_arrow_downward))
+            else if (s.dlKbps == -2 && !active) h.badges.addView(Ui.badge(this@MainActivity, "speed test failed", p.red, R.drawable.ic_arrow_downward))
             if (s.speedMbps > 0 && !active) h.badges.addView(Ui.badge(this@MainActivity, String.format(Locale.US, "%.0f Mbps", s.speedMbps), p.accent, R.drawable.ic_speed))
             if (s.pingMs >= 0) h.badges.addView(Ui.badge(this@MainActivity, "${s.pingMs} ms", p.orange, R.drawable.ic_schedule))
             if (s.statusAt > 0 && !active) h.badges.addView(Ui.text(this@MainActivity, ago(s.statusAt) + if (s.statusManual) " · manual" else "", 11.5f, p.faint).apply {
@@ -1026,13 +1056,17 @@ class MainActivity : Activity(), VpnHub.Listener {
         if (!::discSubtitle.isInitialized) return
         val pr = discProto
         discSubtitle.text = when (pr) {
-            PROTO_L2TP -> "Tap a server to check it, then add"
+            PROTO_L2TP -> "Only L2TP/IPsec servers · long-press one to check it"
             PROTO_OVPN -> "Tap a server to check it, then download"
             else -> "Only MS-SSTP servers are imported"
         }
         discRows.forEach { it.visibility = if (pr == PROTO_SSTP) View.VISIBLE else View.GONE }
         discIpRow.visibility = if (pr == PROTO_OVPN) View.GONE else View.VISIBLE
-        selectRow.visibility = if (pr == PROTO_SSTP) View.VISIBLE else View.GONE
+        val multi = pr != PROTO_OVPN
+        selectRow.visibility = if (multi) View.VISIBLE else View.GONE
+        unselectBtn.visibility = if (multi) View.VISIBLE else View.GONE
+        addSelBtn.visibility = if (multi) View.VISIBLE else View.GONE
+        addAllBtn.visibility = if (multi) View.VISIBLE else View.GONE
         fetchSelected.clear()
         fetchAnimFrom = 0
         if (!fetching) setFetchBusy(false, "")
@@ -1113,7 +1147,7 @@ class MainActivity : Activity(), VpnHub.Listener {
         rh.addView(Ui.text(this, "Select all", 13.5f, p.accent, bold = true).apply {
             setPadding(dp(10), dp(8), dp(10), dp(8)); background = Ui.ripple(null, 10f)
             setOnClickListener {
-                fetched.forEach { fetchSelected += it.address }
+                fetched.forEach { fetchSelected += selKey(it) }
                 fetchAdapter.notifyDataSetChanged(); updateFetchBar()
             }
         })
@@ -1124,7 +1158,7 @@ class MainActivity : Activity(), VpnHub.Listener {
         rh.addView(unselectBtn)
         header.addView(rh, lp(MP, WC, t = 8, b = 2))
         selectRow = rh.getChildAt(1)
-        rh.getChildAt(2).let { u -> discRows = listOf(p443, u) }
+        discRows = listOf(p443)
         list.addHeaderView(header, null, false)
         list.adapter = fetchAdapter
         frame.addView(list, lp(MP, 0, 1f))
@@ -1132,10 +1166,13 @@ class MainActivity : Activity(), VpnHub.Listener {
         fetchBar = Ui.hbox(this).apply {
             setPadding(dp(16), dp(10), dp(16), dp(10)); setBackgroundColor(p.surface); visibility = View.GONE
         }
-        val addSel = Ui.button(this, "Add selected", R.drawable.ic_add) { importServers(fetched.filter { it.address in fetchSelected }) }
+        val addSel = Ui.button(this, "Add selected", R.drawable.ic_add) { importFetched(fetched.filter { selKey(it) in fetchSelected }) }
         addSelectedLabel = addSel.getChildAt(addSel.childCount - 1) as TextView
+        addSelBtn = addSel
         fetchBar.addView(Anim.pressable(addSel), lp(0, WC, 1f, r = 6))
-        fetchBar.addView(Anim.pressable(Ui.button(this, "Add all", primary = false) { importServers(fetched) }), lp(WC, WC, l = 6))
+        addAllBtn = Ui.button(this, "Add all", primary = false) { importFetched(fetched) }
+        fetchBar.addView(Anim.pressable(addAllBtn), lp(WC, WC, l = 6))
+        // v2.2: "Clear" on every VPN Gate tab (SSTP, L2TP/IPsec, OpenVPN) – empty the list, change the mirror, fetch again
         fetchBar.addView(Anim.pressable(Ui.button(this, "Clear", primary = false) { clearFetchList() }), lp(WC, WC, l = 6))
         frame.addView(Ui.divider(this))
         frame.addView(fetchBar, lp(MP, WC))
@@ -1250,7 +1287,7 @@ class MainActivity : Activity(), VpnHub.Listener {
 
     private fun applyFetchSort() {
         val base = if (prefs.only443 && discProto == PROTO_SSTP) fetchedAll.filter { it.sstpPort == 443 } else fetchedAll
-        fetchSelected.retainAll(base.map { it.address }.toSet())
+        fetchSelected.retainAll(base.map { selKey(it) }.toSet())
         fetched = when (prefs.fetchSort) {
             1 -> base.sortedBy { if (it.pingMs < 0) Int.MAX_VALUE else it.pingMs }
             2 -> base.sortedByDescending { it.score }
@@ -1266,18 +1303,20 @@ class MainActivity : Activity(), VpnHub.Listener {
     private fun clearFetchList() {
         if (fetching) return
         fetchedAll = emptyList(); fetchSelected.clear()
-        applyFetchSort(); updateFetchBar()
-        VpnHub.i("Discover: fetched list cleared")
+        fetchAnimFrom = 0
+        applyFetchSort(); updateFetchBar(); setFetchBusy(false, "")
+        VpnHub.i("Discover: ${protoLabel(discProto)} list cleared")
         Toast.makeText(this, "List cleared – tap Fetch to load a fresh list", Toast.LENGTH_SHORT).show()
     }
 
     private fun updateFetchBar() {
         if (::unselectBtn.isInitialized) { unselectBtn.isEnabled = fetchSelected.isNotEmpty(); unselectBtn.alpha = if (fetchSelected.isNotEmpty()) 1f else 0.4f }
-        fetchBar.visibility = if (fetched.isEmpty() || discProto != PROTO_SSTP) View.GONE else View.VISIBLE
+        fetchBar.visibility = if (fetched.isEmpty()) View.GONE else View.VISIBLE
         addSelectedLabel.text = "Add selected (${fetchSelected.size})"
         fetchCount.text = when {
             fetched.isEmpty() -> "No results yet"
             discProto == PROTO_SSTP -> "${fetched.size} MS-SSTP servers  ·  ${fetchSelected.size} selected"
+            discProto == PROTO_L2TP -> "${fetched.size} L2TP/IPsec servers  ·  ${fetchSelected.size} selected"
             else -> "${fetched.size} ${protoLabel(discProto)} servers  ·  ${probeResults.keys.count { k -> fetched.any { gateKey(it) == k } }} checked"
         }
     }
@@ -1306,7 +1345,8 @@ class MainActivity : Activity(), VpnHub.Listener {
         }.distinctBy { it.trimEnd('/').lowercase() }
         val pr = discProto
         val gp = when (pr) { PROTO_L2TP -> com.tunnelix.core.VpnGateProtocol.L2TP; PROTO_OVPN -> com.tunnelix.core.VpnGateProtocol.OPENVPN; else -> com.tunnelix.core.VpnGateProtocol.SSTP }
-        setFetchBusy(true, if (candidates.size > 1) "Asking ${candidates.size} sites at once (official site + mirrors)…" else "Requesting the ${gp.label} server list…")
+        setFetchBusy(true, (if (candidates.size > 1) "Asking ${candidates.size} sites at once (official site + mirrors)" else "Requesting the list") +
+            " · only ${gp.label} ticked, then Refresh Servers List…")
         Thread {
             val (proxy, auth) = fetchProxy()
             // no saved mirrors yet: get the list in parallel – it does not delay the fetch
@@ -1321,13 +1361,49 @@ class MainActivity : Activity(), VpnHub.Listener {
                     val hidden = list.size - fetched.size
                     setFetchBusy(false, "Found ${list.size} servers" + (if (u != url) " via ${u.removePrefix("http://").removeSuffix("/en/")}" else "") +
                         (if (hidden > 0) " · $hidden hidden (not port 443)" else "") +
-                        if (pr == PROTO_SSTP) " – tap to select, then add them" else " – tap a server to check it and add it")
+                        when (pr) { PROTO_SSTP -> " – tap to select, then add them"; PROTO_L2TP -> " – tap to select, then add them (long-press = check)"; else -> " – tap a server to check it and add it" })
                 }
             } catch (e: Exception) {
                 VpnHub.e("Fetch failed: ${e.message}")
                 runOnUiThread { setFetchBusy(false, "Failed (${candidates.size} sites tried): ${e.message}") }
             }
         }.start()
+    }
+
+    /** v2.2: selection key – SSTP rows by host:port, L2TP rows by IP (one entry per server). */
+    private fun selKey(g: VpnGateServer) = if (discProto == PROTO_SSTP) g.address else gateKey(g)
+
+    private fun importFetched(list: List<VpnGateServer>) = if (discProto == PROTO_L2TP) importL2tp(list) else importServers(list)
+
+    private fun gateL2tpEntry(g: VpnGateServer): ServerEntry {
+        val host = if (prefs.fetchUseIp || g.ddnsHost.isEmpty()) g.ip else g.ddnsHost
+        val e = ServerEntry(name = "${g.country} · ${g.ddnsHost.substringBefore('.').ifEmpty { g.ip }}", host = host, port = 500,
+            country = g.country, countryCode = g.countryCode.ifEmpty { Flags.codeForName(g.country) ?: "" },
+            speedMbps = g.speedMbps, pingMs = g.pingMs, fallbackIp = if (host != g.ip) g.ip else "",
+            protocol = PROTO_L2TP, psk = "vpn", source = "VPN Gate")
+        probeResults[gateKey(g)]?.let { (t, ok) -> if (ok) e.statusNote = "Check: $t" }
+        return e
+    }
+
+    /** v2.2: multi-select import for L2TP/IPsec (like SSTP): PSK / user / password "vpn", duplicates skipped. */
+    private fun importL2tp(list: List<VpnGateServer>) {
+        if (list.isEmpty()) { toast("Select some servers first"); return }
+        val have = Store.of(PROTO_L2TP)
+        val keys = have.flatMap { listOf(it.host.lowercase(), it.fallbackIp.lowercase()) }.filter { it.isNotEmpty() }.toMutableSet()
+        val add = ArrayList<ServerEntry>()
+        for (g in list) {
+            val e = gateL2tpEntry(g)
+            val ks = listOf(e.host.lowercase(), g.ip.lowercase(), g.ddnsHost.lowercase()).filter { it.isNotEmpty() }
+            if (ks.any { it in keys }) continue
+            keys += ks
+            add += e
+        }
+        Store.addAll(add)
+        if (prefs.selectedIdFor(PROTO_L2TP).isEmpty() && add.isNotEmpty()) prefs.setSelected(PROTO_L2TP, add[0].id)
+        VpnHub.i("Imported ${add.size} L2TP/IPsec server(s), ${list.size - add.size} duplicate(s) skipped")
+        toast("Added ${add.size} L2TP server(s)" + if (list.size > add.size) " · ${list.size - add.size} already in list" else "")
+        fetchSelected.clear(); fetchAdapter.notifyDataSetChanged(); updateFetchBar()
+        if (add.isNotEmpty()) openHome(PROTO_L2TP)
     }
 
     private fun importServers(list: List<VpnGateServer>) {
@@ -1428,13 +1504,8 @@ class MainActivity : Activity(), VpnHub.Listener {
     }
 
     private fun addGateL2tp(g: VpnGateServer) {
-        val host = if (prefs.fetchUseIp || g.ddnsHost.isEmpty()) g.ip else g.ddnsHost
-        if (Store.keys(PROTO_L2TP).contains("${host.lowercase()}:500")) { toast("Already in the L2TP list"); return }
-        val e = ServerEntry(name = "${g.country} · ${g.ddnsHost.substringBefore('.').ifEmpty { g.ip }}", host = host, port = 500,
-            country = g.country, countryCode = g.countryCode.ifEmpty { Flags.codeForName(g.country) ?: "" },
-            speedMbps = g.speedMbps, pingMs = g.pingMs, fallbackIp = if (host != g.ip) g.ip else "",
-            protocol = PROTO_L2TP, psk = "vpn", source = "VPN Gate")
-        probeResults[gateKey(g)]?.let { (t, ok) -> if (ok) e.statusNote = "Check: $t" }
+        val e = gateL2tpEntry(g)
+        if (Store.keys(PROTO_L2TP).contains("${e.host.lowercase()}:500")) { toast("Already in the L2TP list"); return }
         Store.add(e, geoLookup = false)
         if (prefs.selectedIdFor(PROTO_L2TP).isEmpty()) prefs.setSelected(PROTO_L2TP, e.id)
         VpnHub.i("L2TP/IPsec server added: ${e.name} (${e.host})")
@@ -1510,11 +1581,18 @@ class MainActivity : Activity(), VpnHub.Listener {
                 Anim.pressable(card, 0.975f)
                 card.setOnClickListener {
                     val g = root.tag as? VpnGateServer ?: return@setOnClickListener
-                    if (discProto != PROTO_SSTP) { gateServerDialog(g); return@setOnClickListener }
-                    val now = !fetchSelected.remove(g.address)
-                    if (now) fetchSelected += g.address
+                    if (discProto == PROTO_OVPN) { gateServerDialog(g); return@setOnClickListener }
+                    val k = selKey(g)
+                    val now = !fetchSelected.remove(k)
+                    if (now) fetchSelected += k
                     notifyDataSetChanged(); updateFetchBar()
                     if (now) Anim.pop(check)
+                }
+                // L2TP: long-press = details, "Check active" and single add (tap selects, like SSTP)
+                card.setOnLongClickListener {
+                    val g = root.tag as? VpnGateServer ?: return@setOnLongClickListener false
+                    if (discProto == PROTO_SSTP) return@setOnLongClickListener false
+                    gateServerDialog(g); true
                 }
             }
         }
@@ -1525,8 +1603,9 @@ class MainActivity : Activity(), VpnHub.Listener {
             val g = fetched[position]
             root.tag = g
             val pr = discProto
-            val sel = pr == PROTO_SSTP && g.address in fetchSelected
-            h.check.visibility = if (pr == PROTO_SSTP) View.VISIBLE else View.GONE
+            val multi = pr != PROTO_OVPN
+            val sel = multi && selKey(g) in fetchSelected
+            h.check.visibility = if (multi) View.VISIBLE else View.GONE
             h.card.background = Ui.ripple(Ui.round(if (sel) p.accent.alpha(if (p.dark) 0.12f else 0.07f) else p.surface, 16f, if (sel) p.accent else p.stroke, if (sel) 1.5f else 1f), 16f)
             h.check.background = if (sel) Ui.gradient(p.accent, p.accent2, 8f) else Ui.round(Color.TRANSPARENT, 8f, p.faint, 1.6f)
             h.checkIcon.visibility = if (sel) View.VISIBLE else View.INVISIBLE

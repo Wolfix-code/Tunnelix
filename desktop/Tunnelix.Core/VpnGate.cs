@@ -31,7 +31,7 @@ public static class VpnGateProtocolExt
 }
 
 /// <summary>
-/// Scrapes a VPN Gate page (or mirror): unticks SoftEther / L2TP / OpenVPN, keeps MS-SSTP, presses
+/// Scrapes a VPN Gate page (or mirror): ticks only the wanted protocol (MS-SSTP, L2TP/IPsec or OpenVPN), unticks the others, presses
 /// "Refresh Servers List" (ASP.NET post-back) and parses every server table section of the result.
 /// </summary>
 public sealed record VpnGateMirror(string Url, string Location);
@@ -66,7 +66,7 @@ public static class VpnGateFetcher
                 [protocol.Field()] = "on",              // only the wanted protocol is checked; unchecked boxes are not sent
                 ["Button3"] = "Refresh Servers List",
             };
-            log?.I($"Fetch: POST {postUrl} (filters: {protocol.Label()} only)");
+            log?.I($"Fetch: POST {postUrl} (only {protocol.Label()} ticked, {string.Join(", ", Enum.GetValues<VpnGateProtocol>().Where(x => x != protocol).Select(x => x.Label()))} and SoftEther unticked → Refresh Servers List)");
             try
             {
                 using var req = new HttpRequestMessage(HttpMethod.Post, postUrl) { Content = new FormUrlEncodedContent(body) };

@@ -66,7 +66,7 @@ object VpnGateFetcher {
             body[protocol.field] = "on"
             body["Button3"] = "Refresh Servers List"
             val form = body.entries.joinToString("&") { URLEncoder.encode(it.key, "UTF-8") + "=" + URLEncoder.encode(it.value, "UTF-8") }
-            log?.i("Fetch: POST $postUrl (filters: ${protocol.label} only)")
+            log?.i("Fetch: POST $postUrl (only ${protocol.label} ticked, ${VpnGateProtocol.values().filter { it != protocol }.joinToString { it.label }} and SoftEther unticked → Refresh Servers List)")
             try {
                 val (_, result) = http("POST", postUrl, form, proxy, proxyAuth, cookies)
                 servers = parse(result, finalUrl).filter { it.supports(protocol) }

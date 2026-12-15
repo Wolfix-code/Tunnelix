@@ -59,6 +59,8 @@ public sealed class V2Server
     public int PingMs { get; set; } = -1;     // -1 untested, -2 failed
     public int DelayMs { get; set; } = -1;    // -1 untested, -2 failed
     public DateTime? TestedAt { get; set; }
+    /// <summary>v2.2: measured download speed (kbit/s); -1 untested, -2 failed.</summary>
+    public int DlKbps { get; set; } = -1;
 
     public string Key => $"{Protocol}|{Host.ToLowerInvariant()}|{Port}|{User}|{Network}|{Path}|{ServiceName}|{Sni.ToLowerInvariant()}|{Security}";
     public string Address => Host.Contains(':') ? $"[{Host}]:{Port}" : $"{Host}:{Port}";

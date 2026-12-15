@@ -34,11 +34,11 @@ fi
 yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
 
-# ---------- .NET 8 SDK ----------
+# ---------- .NET 10 SDK ----------
 if [ ! -x "$TOOLS/dotnet/dotnet" ]; then
-  echo "[*] Installing .NET 8 SDK"
+  echo "[*] Installing .NET 10 SDK"
   curl -sSL -o dotnet-install.sh https://dot.net/v1/dotnet-install.sh
-  bash dotnet-install.sh --channel 8.0 --install-dir "$TOOLS/dotnet"
+  bash dotnet-install.sh --channel 10.0 --install-dir "$TOOLS/dotnet"
 fi
 cat > "$TOOLS/env.sh" <<ENV
 export TOOLS=$TOOLS

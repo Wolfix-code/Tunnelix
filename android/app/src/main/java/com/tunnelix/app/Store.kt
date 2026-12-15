@@ -50,6 +50,8 @@ data class ServerEntry(
     var ovpnProto: String = "",
     /** v1.5: where this entry came from ("VPN Gate", "Imported", "Manual" …). */
     var source: String = "",
+    /** v2.2: measured download speed through this server (kbit/s); -1 untested, -2 failed. */
+    var dlKbps: Int = -1,
 ) {
     val address get() = if (host.contains(':')) "[$host]:$port" else "$host:$port"
     val protocolLabel get() = when (protocol) { PROTO_L2TP -> "L2TP/IPsec"; PROTO_OVPN -> "OpenVPN" + (if (ovpnProto.isNotEmpty()) " " + ovpnProto.uppercase() else ""); else -> "SSTP" }
@@ -60,7 +62,7 @@ data class ServerEntry(
         .put("user", username).put("pass", password).put("country", country).put("cc", countryCode)
         .put("speed", speedMbps).put("ping", pingMs).put("sniHint", sniHint).put("fip", fallbackIp)
         .put("status", status.name).put("statusAt", statusAt).put("statusManual", statusManual).put("statusNote", statusNote)
-        .put("proto", protocol).put("psk", psk).put("ovpnProto", ovpnProto).put("source", source)
+        .put("proto", protocol).put("psk", psk).put("ovpnProto", ovpnProto).put("source", source).put("dl", dlKbps)
 
     companion object {
         fun fromJson(o: JSONObject) = ServerEntry(
@@ -72,7 +74,7 @@ data class ServerEntry(
             status = runCatching { LastStatus.valueOf(o.optString("status")) }.getOrDefault(LastStatus.UNKNOWN),
             statusAt = o.optLong("statusAt"), statusManual = o.optBoolean("statusManual"), statusNote = o.optString("statusNote"),
             protocol = o.optString("proto", PROTO_SSTP).ifEmpty { PROTO_SSTP }, psk = o.optString("psk", "vpn"),
-            ovpnProto = o.optString("ovpnProto"), source = o.optString("source"),
+            ovpnProto = o.optString("ovpnProto"), source = o.optString("source"), dlKbps = o.optInt("dl", -1),
         )
     }
 }
@@ -197,6 +199,12 @@ object Store {
             val s = list.firstOrNull { it.id == id } ?: return
             s.status = st; s.statusAt = System.currentTimeMillis(); s.statusManual = false; s.statusNote = note.take(160)
         }
+        changed()
+    }
+
+    /** v2.2: result of a download speed test (kbit/s, -2 = failed). */
+    fun setSpeed(id: String, kbps: Int) {
+        synchronized(this) { list.firstOrNull { it.id == id }?.dlKbps = kbps }
         changed()
     }
 

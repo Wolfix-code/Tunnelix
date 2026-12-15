@@ -37,6 +37,8 @@ public sealed class ServerEntry
     public string L2tpPsk { get; set; } = "vpn";
     /// <summary>OpenVPN transport of the stored profile (for display).</summary>
     public bool OvpnTcp { get; set; }
+    /// <summary>v2.2: measured download speed through this server (kbit/s); -1 untested, -2 failed.</summary>
+    public int DlKbps { get; set; } = -1;
     /// <summary>OpenVPN profile text – kept in its own file servers\&lt;id&gt;.ovpn, not in the JSON.</summary>
     [JsonIgnore] public string? OvpnText { get; set; }
     [JsonIgnore] string HostText => Host.Contains(':') ? $"[{Host}]" : Host;
@@ -219,6 +221,16 @@ public sealed class AppSettings
         if (s == null) return;
         s.LastStatus = st; s.StatusAt = DateTime.Now; s.StatusManual = false;
         s.StatusNote = note.Length > 160 ? note[..160] : note;
+        Save(); ServersChanged?.Invoke();
+    });
+
+    /// <summary>v2.2: result of a download speed test (kbit/s, -2 = failed).</summary>
+    public void SetSpeed(string id, int kbps) => OnUi(() =>
+    {
+        if (Detached) return;
+        var s = Servers.FirstOrDefault(x => x.Id == id);
+        if (s == null) return;
+        s.DlKbps = kbps;
         Save(); ServersChanged?.Invoke();
     });
 

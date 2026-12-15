@@ -33,9 +33,9 @@ public sealed partial class AppCore
         if (Window?.HomePage is { } h)
             ToolTip.SetTip(h.TestAllBtn, p switch
             {
-                TunnelProtocol.L2tp => "Test every L2TP server (IKE, IPsec, L2TP and PPP login) and update the ✓ / ✗ marks",
-                TunnelProtocol.OpenVpn => "Test every OpenVPN server (TLS handshake, login and IP config) and update the ✓ / ✗ marks",
-                _ => "Test every SSTP server (full SSTP + PPP handshake) and update the ✓ / ✗ marks",
+                TunnelProtocol.L2tp => "Connection test (IKE, IPsec, L2TP and PPP login, ✓ / ✗ marks) or download speed test",
+                TunnelProtocol.OpenVpn => "Connection test (TLS handshake, login and IP config, ✓ / ✗ marks) or download speed test",
+                _ => "Connection test (full SSTP + PPP handshake, ✓ / ✗ marks) or download speed test",
             });
         RefreshServers();
     }
@@ -66,6 +66,8 @@ public sealed partial class AppCore
             if (active) b.Add(new(MainViewModel.StateTextFor(st).TrimEnd('…'), connected ? Tint.Green : Tint.Orange, connected ? G.Lock : null));
             else if (testing) b.Add(new("Testing…", Tint.Orange));
             if (s.Protocol == TunnelProtocol.OpenVpn) b.Add(new(s.OvpnTcp ? "TCP" : "UDP", Tint.Accent));
+            if (s.DlKbps > 0) b.Add(new("↓ " + SpeedTest.Format(s.DlKbps), Tint.Green, G.Download));
+            else if (s.DlKbps == -2) b.Add(new("speed test failed", Tint.Red, G.Download));
             if (s.SpeedMbps > 0) b.Add(new($"{s.SpeedMbps:0} Mbps", Tint.Accent, G.Speed));
             if (s.PingMs >= 0) b.Add(new($"{s.PingMs} ms", Tint.Orange, G.Clock));
             if (!SameBadges(r.Badges, b)) r.Badges = b;
@@ -97,7 +99,9 @@ public sealed partial class AppCore
     void UpdateTestBanner()
     {
         Vm.Testing = Tester.Busy;
-        if (Tester.Busy) Vm.TestText = $"Testing servers…  {Tester.Done} / {Tester.Total} done  ·  {Tester.Ok} working";
+        if (Tester.Busy) Vm.TestText = Tester.SpeedRun
+            ? $"Download speed test…  {Tester.Done} / {Tester.Total} done  ·  {Tester.Ok} measured  ·  up to {SpeedTest.MaxMs / 1000} s per server"
+            : $"Testing servers…  {Tester.Done} / {Tester.Total} done  ·  {Tester.Ok} working";
     }
 
     // ------------------------------------------------------------------ row interaction (called by HomeView)
@@ -143,6 +147,7 @@ public sealed partial class AppCore
         m.Item("Clear mark", () => Settings.SetStatusManual(s.Id, LastStatus.Unknown));
         m.Separator();
         m.Item("Test now", () => Tester.Test(new[] { s }));
+        m.Item("Download speed test", () => RunSpeedTest(new[] { s }));
         m.ShowAtPointer(anchor);
     }
 
@@ -171,6 +176,7 @@ public sealed partial class AppCore
         if (active) m.Item("Disconnect", () => Tunnel.Disconnect());
         else m.Item("Connect", () => ConnectTo(s));
         m.Item("Test this server", () => Tester.Test(new[] { s }));
+        m.Item("Download speed test", () => RunSpeedTest(new[] { s }));
         m.Separator();
         m.Item("Edit…", () => EditServer(s));
         m.Item("Duplicate", () =>
@@ -208,6 +214,7 @@ public sealed partial class AppCore
         Add(3, "Recently checked first", l => l.OrderByDescending(s => s.StatusAt ?? DateTime.MinValue).ToList());
         Add(4, "Name (A–Z)", l => l.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).ToList());
         Add(5, "Country (A–Z)", l => l.OrderBy(s => s.Country, StringComparer.CurrentCultureIgnoreCase).ThenByDescending(s => s.SpeedMbps).ToList());
+        Add(6, "Fastest download first (speed test)", l => l.OrderByDescending(s => s.DlKbps).ThenByDescending(s => s.SpeedMbps).ToList());
         m.ShowBelow(anchor);
     }
 
@@ -218,11 +225,15 @@ public sealed partial class AppCore
         m.Item("Add server…", AddServerDialog);
         if (p == TunnelProtocol.OpenVpn) m.Item("Import .ovpn file(s)…", ImportOvpnFile);
         if (Tester.Busy) m.Item("Cancel test", Tester.Cancel);
-        else m.Item("Test unchecked servers", () => Tester.Test(view.Where(s => s.LastStatus == LastStatus.Unknown).ToList()));
-        m.Separator();
-        m.Item("Clear test results (✓ / ✗ marks)", () =>
+        else
         {
-            foreach (var s in view) { s.LastStatus = LastStatus.Unknown; s.StatusAt = null; s.StatusManual = false; s.StatusNote = ""; }
+            m.Item("Test unchecked servers", () => Tester.Test(view.Where(s => s.LastStatus == LastStatus.Unknown).ToList()));
+            m.Item("Download speed test – working ✓ only", () => RunSpeedTest(view.Where(s => s.LastStatus == LastStatus.Ok).ToList()));
+        }
+        m.Separator();
+        m.Item("Clear test results (✓ / ✗ marks, speeds)", () =>
+        {
+            foreach (var s in view) { s.LastStatus = LastStatus.Unknown; s.StatusAt = null; s.StatusManual = false; s.StatusNote = ""; s.DlKbps = -1; }
             SaveServers();
         });
         m.Separator();
@@ -252,6 +263,32 @@ public sealed partial class AppCore
     }
 
     public void TestAll() { if (Tester.Busy) Tester.Cancel(); else Tester.Test(view.ToList()); }
+
+    /// <summary>v2.2: the Test button – connection test or download speed test (stops a running test).</summary>
+    public void TestMenu(Control anchor)
+    {
+        if (Tester.Busy) { Tester.Cancel(); Toast("Test stopped."); return; }
+        var all = view.ToList();
+        if (all.Count == 0) { Toast("No servers to test."); return; }
+        var working = all.Where(s => s.LastStatus == LastStatus.Ok).ToList();
+        var unchecked_ = all.Where(s => s.LastStatus == LastStatus.Unknown).ToList();
+        var m = new MenuBuilder();
+        m.Item($"Connection test – all {all.Count}  (✓ / ✗ marks)", () => Tester.Test(all));
+        m.Item($"Connection test – untested only ({unchecked_.Count})", () => Tester.Test(unchecked_), enabled: unchecked_.Count > 0);
+        m.Separator();
+        m.Item($"Download speed test – all {all.Count}", () => RunSpeedTest(all));
+        m.Item($"Download speed test – working ✓ only ({working.Count})", () => RunSpeedTest(working), enabled: working.Count > 0);
+        m.ShowBelow(anchor);
+    }
+
+    /// <summary>v2.2: download speed test through each server, one at a time (up to 10 s each).</summary>
+    public void RunSpeedTest(IReadOnlyList<ServerEntry> list)
+    {
+        if (list.Count == 0) { Toast("No servers to test."); return; }
+        Toast(Tunnel.IsActive ? "Tip: disconnect first – otherwise the speed test runs through the active VPN."
+                              : $"Downloading for up to {SpeedTest.MaxMs / 1000} s per server, one server at a time.");
+        Tester.Test(list, speed: true);
+    }
     public void CancelTest() => Tester.Cancel();
 
     void SelectServer(ServerEntry s)

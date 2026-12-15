@@ -59,6 +59,8 @@ class V2Server(
     /** -1 untested, -2 failed */
     var delayMs: Int = -1,
     var testedAt: Long = 0L,
+    /** v2.2: measured download speed (kbit/s); -1 untested, -2 failed. */
+    var dlKbps: Int = -1,
 ) {
     val key get() = "$protocol|${host.lowercase()}|$port|$user|$network|$path|$serviceName|${sni.lowercase()}|$security"
     val address get() = if (host.contains(':')) "[$host]:$port" else "$host:$port"
@@ -80,7 +82,7 @@ class V2Server(
         put("sni", sni); put("alpn", alpn); put("fingerprint", fingerprint); put("insecure", insecure); put("publicKey", publicKey)
         put("shortId", shortId); put("spiderX", spiderX); put("mldsa65Verify", mldsa65Verify); put("ech", ech); put("obfs", obfs)
         put("obfsPassword", obfsPassword); put("pinSha256", pinSha256); put("link", link); put("countryCode", countryCode)
-        put("country", country); put("subId", subId); put("pingMs", pingMs); put("delayMs", delayMs); put("testedAt", testedAt)
+        put("country", country); put("subId", subId); put("pingMs", pingMs); put("delayMs", delayMs); put("testedAt", testedAt); put("dl", dlKbps)
     }
 
     fun copy(): V2Server = fromJson(toJson())
@@ -97,7 +99,7 @@ class V2Server(
             shortId = o.optString("shortId"), spiderX = o.optString("spiderX"), mldsa65Verify = o.optString("mldsa65Verify"), ech = o.optString("ech"),
             obfs = o.optString("obfs"), obfsPassword = o.optString("obfsPassword"), pinSha256 = o.optString("pinSha256"), link = o.optString("link"),
             countryCode = o.optString("countryCode"), country = o.optString("country"), subId = o.optString("subId"),
-            pingMs = o.optInt("pingMs", -1), delayMs = o.optInt("delayMs", -1), testedAt = o.optLong("testedAt"),
+            pingMs = o.optInt("pingMs", -1), delayMs = o.optInt("delayMs", -1), testedAt = o.optLong("testedAt"), dlKbps = o.optInt("dl", -1),
         )
     }
 }
@@ -642,6 +644,14 @@ object XrayConfig {
         upstream(o)?.let { outb.put(it) }
         return obj("log" to obj("loglevel" to "warning", "access" to "none"), "inbounds" to inb, "outbounds" to outb,
             "routing" to obj("rules" to rules), "dns" to dns(o)).toString()
+    }
+
+    /** v2.2: download speed test of one server – a local mixed (HTTP + SOCKS5) inbound on 127.0.0.1:[port] → the server. */
+    fun buildSpeed(s: V2Server, port: Int, o: XrayOptions): String {
+        val inb = JSONArray().put(obj("tag" to "speed-in", "protocol" to "mixed", "listen" to "127.0.0.1", "port" to port, "settings" to obj("udp" to false)))
+        val outb = JSONArray().put(outbound(s, o, "proxy"))
+        upstream(o)?.let { outb.put(it) }
+        return obj("log" to obj("loglevel" to "warning", "access" to "none"), "inbounds" to inb, "outbounds" to outb, "dns" to dns(o)).toString()
     }
 
     /** Single-server delay test config (libv2ray MeasureOutboundDelay wants a full config with one outbound). */

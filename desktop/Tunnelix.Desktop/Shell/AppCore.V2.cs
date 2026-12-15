@@ -25,7 +25,12 @@ public sealed partial class AppCore
         V2Tester.Finished += kind =>
         {
             int okN = V2Tester.Ok, n = V2Tester.Total;
-            Log.I(kind == "ping" ? $"TCP ping finished: {okN} / {n} reachable" : $"Real delay test finished: {okN} / {n} working");
+            Log.I(kind switch
+            {
+                "ping" => $"TCP ping finished: {okN} / {n} reachable",
+                "speed" => $"Download speed test finished: {okN} / {n} measured",
+                _ => $"Real delay test finished: {okN} / {n} working",
+            });
             v2Dirty = true;
         };
         Tunnel.NextV2 = NextV2;
@@ -95,6 +100,7 @@ public sealed partial class AppCore
             2 => q.OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase),
             3 => q.OrderBy(s => Countries.NameForCode(s.CountryCode) is { Length: > 0 } n ? n : "~").ThenBy(DelayKey),
             4 => q.OrderBy(s => s.Protocol).ThenBy(DelayKey),
+            5 => q.OrderByDescending(s => s.DlKbps).ThenBy(DelayKey),
             _ => q,
         };
         v2View = q.ToList();
@@ -123,6 +129,8 @@ public sealed partial class AppCore
             else if (testing) b.Add(new("Testing…", Tint.Orange));
             if (s.DelayMs > 0) b.Add(new($"{s.DelayMs} ms", s.DelayMs < 400 ? Tint.Green : s.DelayMs < 1000 ? Tint.Orange : Tint.Red, G.Bolt));
             else if (s.DelayMs == -2) b.Add(new("timeout", Tint.Red, G.Cancel));
+            if (s.DlKbps > 0) b.Add(new("↓ " + SpeedTest.Format(s.DlKbps), Tint.Green, G.Download));
+            else if (s.DlKbps == -2) b.Add(new("speed test failed", Tint.Red, G.Download));
             if (s.PingMs > 0) b.Add(new($"ping {s.PingMs}", Tint.Accent, G.Clock));
             else if (s.PingMs == -2 && s.DelayMs <= 0) b.Add(new("no ping", Tint.Red));
             if (!SameBadges(r.Badges, b)) r.Badges = b;
@@ -143,7 +151,8 @@ public sealed partial class AppCore
     {
         bool busy = V2Tester.Busy;
         Vm.V2Testing = busy;
-        if (busy) Vm.V2TestText = (V2Tester.Kind == "ping" ? "TCP ping" : "Real delay test") + $"…  {V2Tester.Done} / {V2Tester.Total} done  ·  {V2Tester.Ok} " + (V2Tester.Kind == "ping" ? "reachable" : "working");
+        if (busy) Vm.V2TestText = V2Tester.Kind switch { "ping" => "TCP ping", "speed" => "Download speed test", _ => "Real delay test" }
+            + $"…  {V2Tester.Done} / {V2Tester.Total} done  ·  {V2Tester.Ok} " + V2Tester.Kind switch { "ping" => "reachable", "speed" => "measured", _ => "working" };
     }
 
     public void StopV2Test() => V2Tester.Cancel();
@@ -262,6 +271,10 @@ public sealed partial class AppCore
         m.Separator();
         m.Item("Real delay – untested only", () => V2Tester.RealDelay(list.Where(s => s.DelayMs == -1).ToList()));
         m.Item("Real delay – working ✓ only (re-check)", () => V2Tester.RealDelay(list.Where(s => s.DelayMs > 0).ToList()));
+        m.Separator();
+        var working = list.Where(s => s.DelayMs > 0).ToList();
+        m.Item($"Download speed test – working ✓ only ({working.Count})", () => V2SpeedTest(working), enabled: working.Count > 0);
+        m.Item($"Download speed test ({n})  ·  one at a time, up to {SpeedTest.MaxMs / 1000} s each", () => V2SpeedTest(list));
         m.ShowBelow(anchor);
     }
 
@@ -276,6 +289,14 @@ public sealed partial class AppCore
         }, null));
     }
 
+    /// <summary>v2.2: download speed through each server, one at a time.</summary>
+    void V2SpeedTest(IReadOnlyList<V2Server> list)
+    {
+        if (list.Count == 0) { Toast("No servers to test."); return; }
+        if (Tunnel.IsActive) Toast("Tip: disconnect first – otherwise the speed test runs through the active VPN.");
+        V2Tester.Speed(list);
+    }
+
     public void V2SortMenu(Control anchor)
     {
         var m = new MenuBuilder(checks: true);
@@ -285,6 +306,7 @@ public sealed partial class AppCore
         Add(2, "Name (A–Z)");
         Add(3, "Country (A–Z)");
         Add(4, "Protocol");
+        Add(5, "Fastest download first (speed test)");
         Add(-1, "Import order");
         m.ShowBelow(anchor);
     }
@@ -300,7 +322,7 @@ public sealed partial class AppCore
             FilterTexts(); RefreshV2();
         });
         m.Separator();
-        m.Item("Clear test results", () => { foreach (var s in V2.Servers) { s.DelayMs = -1; s.PingMs = -1; s.TestedAt = null; } V2.Save(); RefreshV2(); });
+        m.Item("Clear test results", () => { foreach (var s in V2.Servers) { s.DelayMs = -1; s.PingMs = -1; s.DlKbps = -1; s.TestedAt = null; } V2.Save(); RefreshV2(); });
         m.Item("Remove dead servers (timeout / no ping)", () =>
         {
             var dead = V2.Servers.Where(s => (s.DelayMs == -2 || s.DelayMs == -1 && s.PingMs == -2) && Tunnel.V2?.Id != s.Id).ToList();
@@ -320,6 +342,7 @@ public sealed partial class AppCore
         else m.Item("Connect", () => ConnectV2(s));
         m.Item("Real delay test", () => V2Tester.RealDelay(new[] { s }));
         m.Item(s.Protocol == "hysteria2" ? "Ping (ICMP)" : "TCP ping", () => V2Tester.Ping(new[] { s }));
+        m.Item("Download speed test", () => V2SpeedTest(new[] { s }));
         m.Separator();
         m.Item("Copy share link", () => CopyText(s.Link.Length > 0 ? s.Link : V2Link.ToLink(s), "Link copied."));
         m.Item("Show QR code…", () => QrDialog.Show(Window, this, s.Name, s.Link.Length > 0 ? s.Link : V2Link.ToLink(s)));

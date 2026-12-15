@@ -11,7 +11,7 @@ using G = Tunnelix.Desktop.Theme.Glyph;
 namespace Tunnelix.Desktop.Views;
 
 /// <summary>
-/// Discover: SSTP (fetch + multi-select import), L2TP / OpenVPN (list → Check active → Download &amp; add) and
+/// Discover: SSTP and L2TP/IPsec (fetch + multi-select import), OpenVPN (list → Check active → Download &amp; add) and
 /// V2Ray subscriptions. Port of WinForms <c>BuildDiscover</c>, <c>BuildGateDiscover</c> and <c>BuildV2Discover</c>.
 /// </summary>
 public sealed class DiscoverView : UserControl
@@ -189,7 +189,7 @@ public sealed class DiscoverView : UserControl
             if (S.Mirrors.Count == 0) _ = RefreshMirrorsAsync(new[] { url }.Concat(VpnGateFetcher.SeedMirrors));
             candidates = candidates.DistinctBy(u => u.TrimEnd('/').ToLowerInvariant()).ToList();
             SetFetchUi(candidates.Count > 1 ? $"Asking {candidates.Count} sites at once (official site + mirrors)…"
-                                            : "Fetching… (unticking SoftEther, L2TP/IPsec and OpenVPN, then refreshing the list)");
+                                            : "Fetching… (only MS-SSTP ticked – SoftEther, L2TP/IPsec and OpenVPN unticked – then Refresh Servers List)");
             var (used, list) = await Task.Run(() => VpnGateFetcher.FetchFirstAsync(candidates, proxy, core.Log));
             if (used != url) { urlBox.Text = used; S.FetchUrl = used; core.Save(); }
             fetched = list.Select(g => g.CountryCode.Length > 0 ? g : g with { CountryCode = Countries.CodeForName(g.Country) ?? "" }).ToList();
@@ -323,10 +323,12 @@ public sealed class DiscoverView : UserControl
     readonly RangeCollection<ListItem> gateItems = new();
     List<VpnGateServer> gateView = new();
     string? gateSelKey;
+    /// <summary>v2.2: L2TP/IPsec multi-select (like SSTP); OpenVPN keeps the single selection.</summary>
+    readonly HashSet<string> gateChecked = new();
     int gateSort;
     bool gateDownloading;
     TextBox gateUrl = null!;
-    FlatButton gateFetchBtn = null!, gateCheckBtn = null!, gateAddBtn = null!;
+    FlatButton gateFetchBtn = null!, gateCheckBtn = null!, gateAddBtn = null!, gateClearBtn = null!, gateAllBtn = null!, gateUnselBtn = null!, gateAddAllBtn = null!;
     TextBlock gateLabel = null!, gateHint = null!;
     SectionTitle gateTitle = null!;
     ChipBar gateChips = null!;
@@ -337,6 +339,8 @@ public sealed class DiscoverView : UserControl
     static string GateKey(VpnGateServer g) => g.Ip.Length > 0 ? g.Ip : g.DdnsHost;
     string CheckKey(VpnGateServer g) => GateProto + "|" + GateKey(g);
     VpnGateServer? GateSelected => gateView.FirstOrDefault(g => GateKey(g) == gateSelKey);
+    bool GateMulti => GateProto == VpnGateProtocol.L2tp;
+    List<VpnGateServer> GateCheckedView => gateView.Where(g => gateChecked.Contains(GateKey(g))).ToList();
 
     Control BuildGate()
     {
@@ -356,18 +360,42 @@ public sealed class DiscoverView : UserControl
         gateList.RowClicked += (li, e) =>
         {
             if (li.Source is not VpnGateServer g) return;
-            gateSelKey = GateKey(g);
-            foreach (var i in gateItems) i.On = ReferenceEquals(i, li);
+            var k = GateKey(g);
+            gateSelKey = k;
+            if (GateMulti)
+            {
+                // L2TP: a left click toggles the check box (like SSTP); right click = menu
+                if (e.InitialPressMouseButton == MouseButton.Left)
+                {
+                    if (!gateChecked.Remove(k)) gateChecked.Add(k);
+                    li.On = gateChecked.Contains(k);
+                }
+            }
+            else foreach (var i in gateItems) i.On = ReferenceEquals(i, li);
             UpdateGateButtons();
             if (e.InitialPressMouseButton == MouseButton.Right) GateRowMenu(g).ShowAtPointer(gateList);
         };
-        gateList.RowDoubleClicked += li => { if (li.Source is VpnGateServer g) { gateSelKey = GateKey(g); _ = GateCheckAsync(g); } };
+        gateList.RowDoubleClicked += li =>
+        {
+            if (li.Source is not VpnGateServer g) return;
+            gateSelKey = GateKey(g);
+            if (GateMulti) GateImportL2tp(new List<VpnGateServer> { g });
+            else _ = GateCheckAsync(g);
+        };
 
         gateLabel = UiKit.Info("").Min(140);
-        gateCheckBtn = UiKit.Button("Check active", G.Bolt, ButtonKind.Secondary, () => { if (GateSelected is { } g) _ = GateCheckAsync(g); },
-            "Sends a real handshake to the selected server and shows the round-trip time – nothing is downloaded").Right();
-        gateAddBtn = UiKit.Button("Download & add", G.Add, ButtonKind.Primary, () => { if (GateSelected is { } g) GateAdd(g, gateAddBtn); }).Right();
-        var bottom = BottomBar(gateLabel, gateCheckBtn, gateAddBtn);
+        gateCheckBtn = UiKit.Button("Check active", G.Bolt, ButtonKind.Secondary, GateCheckSelected,
+            "Sends a real handshake to the selected server(s) and shows the round-trip time – nothing is downloaded").Right();
+        gateAddBtn = UiKit.Button("Download & add", G.Add, ButtonKind.Primary, () =>
+        {
+            if (GateMulti) GateImportL2tp(GateCheckedView);
+            else if (GateSelected is { } g) GateAdd(g, gateAddBtn);
+        }).Right();
+        gateAddAllBtn = UiKit.Button("Add all", null, ButtonKind.Secondary, () => GateImportL2tp(gateView.ToList())).Right();
+        gateUnselBtn = UiKit.Button("Unselect all", null, ButtonKind.Secondary, () => { gateChecked.Clear(); foreach (var i in gateItems) i.On = false; UpdateGateButtons(); }).Right();
+        gateAllBtn = UiKit.Button("Select all", null, ButtonKind.Secondary, () => { foreach (var g in gateView) gateChecked.Add(GateKey(g)); foreach (var i in gateItems) i.On = true; UpdateGateButtons(); }).Right();
+        gateClearBtn = UiKit.Button("Clear list", G.Clear, ButtonKind.Ghost, GateClear, "Empty the fetched list – pick another mirror and press Fetch list to load a fresh one").Right();
+        var bottom = BottomBar(gateLabel, gateClearBtn, gateAllBtn, gateUnselBtn, gateCheckBtn, gateAddAllBtn, gateAddBtn);
         var dock = new DockPanel();
         dock.Children.Add(card); dock.Children.Add(ChipRow(gateChips)); dock.Children.Add(bottom); dock.Children.Add(gateList);
         return dock;
@@ -378,9 +406,10 @@ public sealed class DiscoverView : UserControl
         var p = GateProto;
         gateTitle.Text = $"{p.Label()} servers from VPN Gate";
         gateHint.Text = p == VpnGateProtocol.OpenVpn
-            ? "List only · Check active, then Download & add just that profile."
-            : "List only · Check active, then Add (PSK / user / password: vpn).";
-        gateAddBtn.Text = p == VpnGateProtocol.OpenVpn ? "Download & add" : "Add to L2TP";
+            ? "Only OpenVPN servers are listed · Check active, then Download & add just that profile."
+            : "Only L2TP/IPsec servers are listed · select several (or Add all) · PSK / user / password: vpn.";
+        bool multi = p == VpnGateProtocol.L2tp;
+        gateAllBtn.IsVisible = gateUnselBtn.IsVisible = gateAddAllBtn.IsVisible = multi;
         if (gateUrl.T().Trim().Length == 0) gateUrl.Text = S.FetchUrl;
         gateSelKey = null;
         FillGateList();
@@ -396,7 +425,7 @@ public sealed class DiscoverView : UserControl
         S.FetchUrl = url; core.Save();
         urlBox.Text = url;
         gateFetching.Add(p);
-        gateInfos[p] = $"Fetching the {p.Label()} list…";
+        gateInfos[p] = $"Fetching… (only {p.Label()} ticked, the other protocols unticked, then Refresh Servers List)";
         FillGateList();
         try
         {
@@ -410,7 +439,9 @@ public sealed class DiscoverView : UserControl
                 .Select(g => g.CountryCode.Length > 0 ? g : g with { CountryCode = Countries.CodeForName(g.Country) ?? "" })
                 .DistinctBy(GateKey).ToList();
             gateLists[p] = l;
-            gateInfos[p] = $"{l.Count} {p.Label()} servers" + (used != url ? $" via {new Uri(used).Authority}" : "") + " – select one, then Check active";
+            if (p == VpnGateProtocol.L2tp) gateChecked.RemoveWhere(k => !l.Any(g => GateKey(g) == k));
+            gateInfos[p] = $"{l.Count} {p.Label()} servers" + (used != url ? $" via {new Uri(used).Authority}" : "")
+                           + (p == VpnGateProtocol.L2tp ? " – select them, then Add selected" : " – select one, then Check active");
             core.Log.I($"Discover: {l.Count} {p.Label()} servers listed (no configs downloaded)");
         }
         catch (Exception e)
@@ -478,20 +509,107 @@ public sealed class DiscoverView : UserControl
         b.Add(new($"{s.Sessions} sessions", Tint.Accent, G.People));
         return new ListItem
         {
-            Source = s, Mark = RowMark.Radio, Title = s.DdnsHost.Length > 0 ? s.DdnsHost : GateKey(s), CountryCode = s.CountryCode, Badges = b,
-            On = GateKey(s) == gateSelKey,
+            Source = s, Mark = GateMulti ? RowMark.Check : RowMark.Radio, Title = s.DdnsHost.Length > 0 ? s.DdnsHost : GateKey(s), CountryCode = s.CountryCode, Badges = b,
+            On = GateMulti ? gateChecked.Contains(GateKey(s)) : GateKey(s) == gateSelKey,
             Sub = string.Join("  ·  ", new[] { s.Country, s.Ip, s.Uptime, s.Operator }.Where(v => !string.IsNullOrWhiteSpace(v))),
         };
     }
 
     void UpdateGateButtons()
     {
+        var p = GateProto;
+        bool busy = gateFetching.Contains(p);
+        gateClearBtn.IsEnabled = gateLists[p].Count > 0 && !busy;
+        var info = gateInfos.TryGetValue(p, out var inf) ? inf : $"Press Fetch list to load the {p.Label()} servers.";
+        if (GateMulti)
+        {
+            int n = GateCheckedView.Count;
+            gateAllBtn.IsEnabled = gateAddAllBtn.IsEnabled = gateView.Count > 0;
+            gateUnselBtn.IsEnabled = n > 0;
+            gateAddBtn.Text = n > 0 ? $"Add selected ({n})" : "Add selected";
+            gateAddBtn.IsEnabled = n > 0;
+            gateCheckBtn.IsEnabled = n > 0;
+            gateLabel.Text = n > 0 && !busy
+                ? $"{gateView.Count} servers  ·  {n} selected  ·  click = select, double-click = add, right-click = more"
+                : info;
+            return;
+        }
         var g = GateSelected;
         var c = g != null && gateChecks.TryGetValue(CheckKey(g), out var cc) ? cc : null;
+        gateAddBtn.Text = "Download & add";
         gateCheckBtn.IsEnabled = g != null && !(c != null && (c.Udp == -3 || c.Tcp == -3));
         gateAddBtn.IsEnabled = g != null && !gateDownloading;
-        gateLabel.Text = gateInfos.TryGetValue(GateProto, out var info) ? info : $"Press Fetch list to load the {GateProto.Label()} servers.";
+        gateLabel.Text = info;
         if (g != null) gateLabel.Text = $"{g.Country} · {GateKey(g)}  ·  " + CheckText(c, g) + "  ·  double-click = Check active";
+    }
+
+    /// <summary>Check active: the selected OpenVPN server, or every checked L2TP server (16 at a time).</summary>
+    async void GateCheckSelected()
+    {
+        if (!GateMulti) { if (GateSelected is { } g) await GateCheckAsync(g); return; }
+        var list = GateCheckedView;
+        if (list.Count == 0) return;
+        using var sem = new SemaphoreSlim(16);
+        await Task.WhenAll(list.Select(async g =>
+        {
+            await sem.WaitAsync();
+            try { await GateCheckAsync(g); } finally { sem.Release(); }
+        }));
+        int ok = list.Count(g => gateChecks.TryGetValue(CheckKey(g), out var c) && c.Udp > 0);
+        gateInfos[GateProto] = $"Check active: {ok} / {list.Count} selected servers answered";
+        UpdateGateButtons();
+    }
+
+    /// <summary>v2.2: empties the L2TP / OpenVPN list (like SSTP) so another mirror can be fetched.</summary>
+    void GateClear()
+    {
+        var p = GateProto;
+        if (gateFetching.Contains(p)) return;
+        gateLists[p] = new();
+        if (p == VpnGateProtocol.L2tp) gateChecked.Clear();
+        gateSelKey = null;
+        gateInfos[p] = "List cleared – pick a mirror (or type one) and press Fetch list.";
+        FillGateList();
+        core.Log.I($"Discover: {p.Label()} list cleared");
+    }
+
+    ServerEntry L2tpEntry(VpnGateServer g)
+    {
+        var h = GateKey(g);
+        var c = gateChecks.TryGetValue(VpnGateProtocol.L2tp + "|" + h, out var cc) ? cc : null;
+        return new ServerEntry
+        {
+            Protocol = TunnelProtocol.L2tp, Host = h, Port = 500, L2tpPsk = "vpn",
+            Name = $"{g.Country} · {(g.DdnsHost.Length > 0 ? g.DdnsHost.Split('.')[0] : h)}",
+            Country = g.Country, CountryCode = g.CountryCode, SpeedMbps = g.SpeedMbps, PingMs = c?.Udp > 0 ? c.Udp : g.PingMs,
+            SniHint = g.DdnsHost, StatusNote = c?.Udp > 0 ? $"Check active: {c.Udp} ms" : "",
+        };
+    }
+
+    /// <summary>v2.2: multi-select import for L2TP/IPsec (Add selected / Add all), duplicates skipped.</summary>
+    void GateImportL2tp(List<VpnGateServer> list)
+    {
+        if (list.Count == 0) { core.Toast("Nothing to add – fetch the list and select some servers first."); return; }
+        var keys = S.Servers.Where(x => x.Protocol == TunnelProtocol.L2tp)
+            .SelectMany(x => new[] { x.Host, x.SniHint, x.FallbackIp }).Where(k => k.Length > 0).Select(k => k.ToLowerInvariant()).ToHashSet();
+        bool first = !S.Servers.Any(x => x.Protocol == TunnelProtocol.L2tp);
+        var added = new List<ServerEntry>();
+        foreach (var g in list)
+        {
+            var ks = new[] { GateKey(g), g.DdnsHost, g.Ip }.Where(k => k.Length > 0).Select(k => k.ToLowerInvariant()).ToList();
+            if (ks.Any(keys.Contains)) continue;
+            keys.UnionWith(ks);
+            var e = L2tpEntry(g);
+            S.Servers.Add(e);
+            added.Add(e);
+        }
+        if (first && added.Count > 0) S.SelectServer(added[0]);
+        core.SaveServers();
+        if (added.Any(e => e.CountryCode.Length == 0)) Task.Run(() => GeoIp.Fill(S));
+        core.Log.I($"Imported {added.Count} L2TP/IPsec server(s) ({list.Count - added.Count} duplicates skipped)");
+        gateInfos[VpnGateProtocol.L2tp] = $"Added {added.Count} server(s) to Home → L2TP" + (added.Count < list.Count ? $" ({list.Count - added.Count} already in the list)" : "");
+        gateChecked.Clear();
+        FillGateList();
     }
 
     string CheckText(GateCheck? c, VpnGateServer g)
@@ -603,14 +721,7 @@ public sealed class DiscoverView : UserControl
         var h = GateKey(g);
         if (S.Servers.Any(x => x.Protocol == TunnelProtocol.L2tp && (x.Host == h || x.Host.Equals(g.DdnsHost, StringComparison.OrdinalIgnoreCase))))
         { core.Toast("That L2TP server is already on Home."); return; }
-        var c = gateChecks.TryGetValue(CheckKey(g), out var cc) ? cc : null;
-        core.AddServer(new ServerEntry
-        {
-            Protocol = TunnelProtocol.L2tp, Host = h, Port = 500, L2tpPsk = "vpn",
-            Name = $"{g.Country} · {(g.DdnsHost.Length > 0 ? g.DdnsHost.Split('.')[0] : h)}",
-            Country = g.Country, CountryCode = g.CountryCode, SpeedMbps = g.SpeedMbps, PingMs = c?.Udp > 0 ? c.Udp : g.PingMs,
-            SniHint = g.DdnsHost, StatusNote = c?.Udp > 0 ? $"Check active: {c.Udp} ms" : "",
-        });
+        core.AddServer(L2tpEntry(g));
         gateInfos[GateProto] = $"Added {h} to Home → L2TP";
         UpdateGateButtons(); gateLabel.Text = gateInfos[GateProto]; RefreshGateRow(g);
     }

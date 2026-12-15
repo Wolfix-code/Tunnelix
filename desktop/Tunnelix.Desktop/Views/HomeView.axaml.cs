@@ -149,7 +149,7 @@ public partial class HomeView : UserControl
     void WireButtons()
     {
         void On(Button b, Action<AppCore, Control> a) => b.Click += (_, _) => { if (Core != null) a(Core, b); };
-        On(TestAllBtn, (c, _) => c.TestAll());
+        On(TestAllBtn, (c, b) => c.TestMenu(b));
         On(SortBtn, (c, b) => c.SortMenu(b));
         On(MoreBtn, (c, b) => c.MoreMenu(b));
         On(AddBtn, (c, _) => c.AddServerDialog());

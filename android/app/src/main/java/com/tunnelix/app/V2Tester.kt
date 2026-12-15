@@ -124,7 +124,42 @@ object V2Tester {
         } catch (_: Throwable) { -2 }
     }
 
-    /** kind: "ping", "delay" or "smart" (ping everything, then real delay for the servers that answered). */
+    /**
+     * v2.2: download speed through one server (blocking): a private Xray instance with a local mixed inbound on a free
+     * port → [SpeedTest]. Returns kbit/s or -2.
+     */
+    fun speed(ctx: Context, prefs: Prefs, s0: V2Server, cancelled: () -> Boolean): Int {
+        XrayCore.init(ctx)
+        val s = s0.copy()
+        if (!CertProbe.prepare(s)) return -2
+        if (s.pinSha256 != s0.pinSha256) { s0.pinSha256 = s.pinSha256 }
+        val port = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        val c = libv2ray.Libv2ray.newCoreController(object : libv2ray.CoreCallbackHandler {
+            override fun startup(): Long = 0
+            override fun shutdown(): Long = 0
+            override fun onEmitStatus(code: Long, msg: String?): Long = 0
+        })
+        return try {
+            c.startLoop(XrayConfig.buildSpeed(s, port, prefs.xrayOptions(false)), 0)
+            // wait until the inbound accepts connections
+            val until = System.currentTimeMillis() + 5000
+            while (System.currentTimeMillis() < until && !cancelled()) {
+                if (runCatching { Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 300) } }.isSuccess) break
+                Thread.sleep(100)
+            }
+            SpeedTest.measure(SpeedTest.localProxy(port), cancelled)
+        } catch (e: Throwable) {
+            if (!cancelled()) VpnHub.d("V2Ray speed test ${s0.name}: ${e.message}")
+            -2
+        } finally {
+            runCatching { c.stopLoop() }
+        }
+    }
+
+    /**
+     * kind: "ping", "delay", "smart" (ping everything, then real delay for the servers that answered) or
+     * "speed" (v2.2: download speed test, one server at a time).
+     */
     fun test(ctx: Context, prefs: Prefs, servers: List<V2Server>, kind: String) {
         if (servers.isEmpty()) return
         cancel()
@@ -132,10 +167,10 @@ object V2Tester {
         this.kind = kind
         val app = ctx.applicationContext
         val par = prefs.v2TestParallel.coerceIn(2, 64)
-        val p = Executors.newFixedThreadPool(if (kind == "ping") 48 else par) { r -> Thread(r, "v2test").apply { isDaemon = true } }
+        val p = Executors.newFixedThreadPool(when (kind) { "ping" -> 48; "speed" -> 1; else -> par }) { r -> Thread(r, "v2test").apply { isDaemon = true } }
         pool = p
         total.set(servers.size); done.set(0); ok.set(0)
-        VpnHub.i("V2Ray ${if (kind == "ping") "ping" else if (kind == "delay") "real-delay" else "smart"} test: ${servers.size} server(s)…")
+        VpnHub.i("V2Ray ${when (kind) { "ping" -> "ping"; "delay" -> "real-delay"; "speed" -> "download speed"; else -> "smart" }} test: ${servers.size} server(s)…")
         fun finish() {
             if (gen == generation && done.incrementAndGet() >= total.get()) {
                 VpnHub.i("V2Ray test finished: ${ok.get()}/${total.get()} working")
@@ -157,6 +192,17 @@ object V2Tester {
         }
         when (kind) {
             "delay" -> runDelay(servers)
+            "speed" -> for (s in servers) p.execute {
+                if (gen != generation) return@execute
+                running += s.id; notifyUi()
+                val kbps = speed(app, prefs, s) { gen != generation }
+                running -= s.id
+                if (gen != generation) return@execute
+                if (kbps > 0) { ok.incrementAndGet(); VpnHub.i("Speed ✓ ${s.name} – ${SpeedTest.format(kbps)}") }
+                else VpnHub.w("Speed ✗ ${s.name}")
+                V2Store.setSpeed(s.id, kbps)
+                finish()
+            }
             else -> {
                 val answered = java.util.Collections.synchronizedList(ArrayList<V2Server>())
                 val pingDone = AtomicInteger()
