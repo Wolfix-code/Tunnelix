@@ -88,6 +88,7 @@ public sealed partial class AppCore
         }
         InitV2();
         w.DiscoverPage.Bind(this);
+        w.ScannerHost.Content = BuildScannerPage();
         w.SettingsPage.Bind(this);
         w.StatusPage.Bind(this);
         ApplyHomeProtocol();

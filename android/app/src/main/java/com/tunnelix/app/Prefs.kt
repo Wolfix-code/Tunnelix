@@ -11,6 +11,24 @@ import com.tunnelix.core.isIpLiteral
 class Prefs(ctx: Context) {
     private val sp: SharedPreferences = ctx.applicationContext.getSharedPreferences("sstp_settings", Context.MODE_PRIVATE)
 
+    // ---- v2.3: encrypted DNS (DoH / DoT) for server names – see DohResolver
+    var dohMode by str("dohMode", "AUTO")
+    var dohServers by str("dohServers", DohResolver.DEFAULTS.joinToString("\n"))
+    var dohSstp by bool("dohSstp", true)
+    var dohL2tp by bool("dohL2tp", true)
+    var dohOvpn by bool("dohOvpn", true)
+    var dohV2 by bool("dohV2", true)
+    var dohWg by bool("dohWg", true)
+
+    /** Hands the DoH settings to [DohResolver] and plugs it into the protocol clients (cheap – call after changes). */
+    fun applyDoh() {
+        DohResolver.configure(DohResolver.modeOf(dohMode), dohServers.split('\n', ',', ' ', '\t').map { it.trim() }.filter { it.isNotEmpty() },
+            dohSstp, dohL2tp, dohOvpn, dohV2, dohWg)
+        com.tunnelix.core.HostResolver.hook = { h, proto -> DohResolver.resolve(h, proto, ipv6 = true) }
+    }
+
+    init { applyDoh() }
+
     var sniEnabled by bool("sniEnabled", false)
     var sniList by str("sniList", "")
     var verifyCert by bool("verifyCert", false)
@@ -145,7 +163,7 @@ class Prefs(ctx: Context) {
     var theme by str("theme", "system")
 
     /** v1.5: the protocol of the classic (non-V2Ray) home tab: sstp / l2tp / ovpn. */
-    val classicProto get() = homeTab.takeIf { it == PROTO_L2TP || it == PROTO_OVPN } ?: PROTO_SSTP
+    val classicProto get() = homeTab.takeIf { it == PROTO_L2TP || it == PROTO_OVPN || it == PROTO_WG } ?: PROTO_SSTP
     fun selectedIdFor(proto: String): String = if (proto == PROTO_SSTP) selectedServerId else sp.getString("selected_$proto", "") ?: ""
     fun setSelected(proto: String, id: String) { if (proto == PROTO_SSTP) selectedServerId = id else sp.edit().putString("selected_$proto", id).apply() }
     fun selectedFor(proto: String): ServerEntry? = Store.get(selectedIdFor(proto))?.takeIf { it.protocol == proto } ?: Store.of(proto).firstOrNull()

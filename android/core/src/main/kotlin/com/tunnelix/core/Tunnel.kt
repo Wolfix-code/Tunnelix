@@ -22,6 +22,21 @@ interface IpTunnel {
     fun sendIpPacket(buf: ByteArray, off: Int, len: Int)
 }
 
+/**
+ * v2.3: how the protocol clients turn a server name into addresses. The app plugs in its encrypted-DNS resolver
+ * ([hook] gets host and protocol: "sstp", "l2tp", "ovpn"); without a hook the system DNS is used.
+ */
+object HostResolver {
+    @Volatile var hook: ((String, String) -> List<java.net.InetAddress>)? = null
+
+    fun resolve(host: String, protocol: String): Array<java.net.InetAddress> {
+        val h = host.trim().removePrefix("[").removeSuffix("]")
+        if (isIpLiteral(h)) return arrayOf(java.net.InetAddress.getByName(h))
+        val f = hook ?: return java.net.InetAddress.getAllByName(h)
+        return f(h, protocol).toTypedArray().ifEmpty { throw java.net.UnknownHostException(h) }
+    }
+}
+
 /** Keeps transport sockets out of the VPN interface (Android VpnService.protect). */
 interface SocketProtector {
     fun protect(s: Socket): Boolean

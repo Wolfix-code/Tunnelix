@@ -67,6 +67,7 @@ public sealed class ServerTester
                         clients[s.Id] = client;
                         var info = client.Connect(c.Token);
                         long connectMs = sw.ElapsedMilliseconds;
+                        if (s.Protocol == TunnelProtocol.WireGuard && gen == generation) settings.SetPing(s.Id, (int)connectMs);   // handshake time
                         if (speed && gen == generation)
                         {
                             int kbps;
@@ -121,7 +122,7 @@ public sealed class ServerTester
     }
 
     /// <summary>Download test through a connected tunnel: user-space TCP/IP stack → local proxy → <see cref="SpeedTest"/>.</summary>
-    static int Measure(IIpTunnel client, NegotiatedInfo info, CancellationToken ct)
+    internal static int Measure(IIpTunnel client, NegotiatedInfo info, CancellationToken ct)
     {
         var ip = info.LocalIPv4 ?? throw new IOException("The server assigned no IPv4 address");
         var quiet = new Quiet();

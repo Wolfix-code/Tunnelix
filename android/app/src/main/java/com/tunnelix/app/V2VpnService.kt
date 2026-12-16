@@ -281,7 +281,7 @@ class V2VpnService : VpnService() {
             o.checkUser = "tx" + java.lang.Long.toHexString(rnd.nextLong())
             o.checkPass = java.lang.Long.toHexString(rnd.nextLong()) + java.lang.Long.toHexString(rnd.nextLong())
         }
-        val json = XrayConfig.build(server, o)
+        val json = XrayConfig.build(DohResolver.forXray(server), o)   // v2.3: DoH-resolved address, name kept as SNI / Host
         val rules = prefs.bypassRules()
         if (!rules.isEmpty) VpnHub.i("Bypass: ${rules.ipRangeCount} IP range(s)${if (rules.hasDomains) " + ${rules.domainList.size} domain rule(s)" else ""} go direct")
         val c = libv2ray.Libv2ray.newCoreController(object : libv2ray.CoreCallbackHandler {

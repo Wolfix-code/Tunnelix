@@ -64,6 +64,7 @@
           <c:NavItem Text="Discover" Glyph="{x:Static t:Glyph.Globe}" Command="{Binding ShowPageCommand}" CommandParameter="1" />
           <c:NavItem Text="Settings" Glyph="{x:Static t:Glyph.Settings}" Command="{Binding ShowPageCommand}" CommandParameter="2" />
           <c:NavItem Text="Status &amp; log" Glyph="{x:Static t:Glyph.Status}" Command="{Binding ShowPageCommand}" CommandParameter="3" />
+          <c:NavItem Text="IP scanner" Glyph="{x:Static t:Glyph.Search}" Command="{Binding ShowPageCommand}" CommandParameter="4" />
         </StackPanel>
         </Panel>
       </DockPanel>
@@ -75,6 +76,7 @@
       <v:DiscoverView Name="DiscoverPage" IsVisible="False" />
       <v:SettingsView Name="SettingsPage" IsVisible="False" />
       <v:StatusView Name="StatusPage" IsVisible="False" />
+      <ContentControl Name="ScannerHost" IsVisible="False" />
     </Panel>
 
     <!-- title strip over the page area: drag to move, double-click to maximise -->

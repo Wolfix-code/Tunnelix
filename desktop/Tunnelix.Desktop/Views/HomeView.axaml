@@ -135,7 +135,7 @@
         <c:FlowBar DockPanel.Dock="Top" Margin="0,6,0,10">
           <TextBox Name="QuickAddBox" c:FlowBar.Min="200" PlaceholderText="{Binding QuickAddHint}" Text="{Binding QuickAddText}" />
           <c:FlatButton Name="QuickAddBtn" c:FlowBar.Right="True" Text="Add server" Glyph="{x:Static t:Glyph.Add}" />
-          <c:FlatButton Name="ImportBtn" c:FlowBar.Right="True" Text="Import .ovpn" Glyph="{x:Static t:Glyph.Document}" IsVisible="{Binding ShowImport}"
+          <c:FlatButton Name="ImportBtn" c:FlowBar.Right="True" Text="{Binding ImportText}" Glyph="{x:Static t:Glyph.Document}" IsVisible="{Binding ShowImport}"
                         ToolTip.Tip="Import one or more OpenVPN profiles (.ovpn files with inline certificates)" />
         </c:FlowBar>
         <Border DockPanel.Dock="Top" Classes="banner" Height="54" Margin="0,0,0,10" IsVisible="{Binding Testing}">

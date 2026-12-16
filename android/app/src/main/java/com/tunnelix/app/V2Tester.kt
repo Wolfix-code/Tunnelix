@@ -105,8 +105,9 @@ object V2Tester {
     fun tcpPing(s: V2Server, timeout: Int = 3000): Int {
         if (s.protocol == "hysteria2") return -1
         return try {
+            val addr = InetSocketAddress(DohResolver.resolveOne(s.host, "v2"), s.port)   // v2.3: DoH when enabled (not timed)
             val t0 = System.nanoTime()
-            Socket().use { it.connect(InetSocketAddress(s.host, s.port), timeout) }
+            Socket().use { it.connect(addr, timeout) }
             ((System.nanoTime() - t0) / 1_000_000).toInt().coerceAtLeast(1)
         } catch (_: Exception) { -2 }
     }
@@ -121,7 +122,7 @@ object V2Tester {
      */
     private fun measureDelay(ctx: Context, prefs: Prefs, s0: V2Server): Pair<Int, Boolean> {
         XrayCore.init(ctx)
-        val s = s0.copy()
+        val s = DohResolver.forXray(s0.copy())
         if (!CertProbe.prepare(s)) return -2 to false
         if (s.pinSha256 != s0.pinSha256) { s0.pinSha256 = s.pinSha256 }
         val f = try {
@@ -156,7 +157,7 @@ object V2Tester {
      */
     fun speed(ctx: Context, prefs: Prefs, s0: V2Server, cancelled: () -> Boolean): Int {
         XrayCore.init(ctx)
-        val s = s0.copy()
+        val s = DohResolver.forXray(s0.copy())
         if (!CertProbe.prepare(s)) return -2
         if (s.pinSha256 != s0.pinSha256) { s0.pinSha256 = s.pinSha256 }
         val port = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { it.localPort }

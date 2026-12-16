@@ -41,6 +41,14 @@ public sealed class ServerEntry
     public int DlKbps { get; set; } = -1;
     /// <summary>OpenVPN profile text – kept in its own file servers\&lt;id&gt;.ovpn, not in the JSON.</summary>
     [JsonIgnore] public string? OvpnText { get; set; }
+    /// <summary>v2.3: WireGuard config (wg-quick text) – kept in its own file servers\&lt;id&gt;.conf, not in the JSON.</summary>
+    [JsonIgnore] public string? WgText { get; set; }
+    /// <summary>The parsed WireGuard config (null for other protocols or when the text is broken).</summary>
+    public WgConfig? Wg()
+    {
+        if (Protocol != TunnelProtocol.WireGuard || string.IsNullOrWhiteSpace(WgText)) return null;
+        try { var l = WgConfig.ParseMany(WgText); return l.Count > 0 ? l[0] : null; } catch { return null; }
+    }
     [JsonIgnore] string HostText => Host.Contains(':') ? $"[{Host}]" : Host;
     [JsonIgnore] public string Address => Protocol switch
     {
@@ -48,7 +56,7 @@ public sealed class ServerEntry
         TunnelProtocol.OpenVpn => $"{HostText}:{Port}/{(OvpnTcp ? "TCP" : "UDP")}",
         _ => $"{HostText}:{Port}",
     };
-    [JsonIgnore] public string ProtocolLabel => Protocol switch { TunnelProtocol.L2tp => "L2TP/IPsec", TunnelProtocol.OpenVpn => "OpenVPN", _ => "SSTP" };
+    [JsonIgnore] public string ProtocolLabel => Protocol switch { TunnelProtocol.L2tp => "L2TP/IPsec", TunnelProtocol.OpenVpn => "OpenVPN", TunnelProtocol.WireGuard => "WireGuard", _ => "SSTP" };
     public ServerEntry Clone() => (ServerEntry)MemberwiseClone();
 }
 
@@ -147,6 +155,19 @@ public sealed class AppSettings
     public int V2SubHours { get; set; } = 12;
     public int V2Sort { get; set; } = -1;
 
+    // ---- v2.3: encrypted DNS (DoH / DoT) for the server names – see DohResolver
+    public DohMode DohMode { get; set; } = DohMode.Auto;
+    public string DohServers { get; set; } = string.Join("\n", DohResolver.Defaults);
+    public bool DohSstp { get; set; } = true;
+    public bool DohL2tp { get; set; } = true;
+    public bool DohOvpn { get; set; } = true;
+    public bool DohV2 { get; set; } = true;
+    public bool DohWg { get; set; } = true;
+
+    public void ApplyDoh() =>
+        DohResolver.Configure(DohMode, DohServers.Split(new[] { '\n', '\r', ',', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries),
+            DohSstp, DohL2tp, DohOvpn, DohV2, DohWg);
+
     public XrayOptions XrayOptions(bool tun)
     {
         var o = new XrayOptions
@@ -225,6 +246,16 @@ public sealed class AppSettings
     });
 
     /// <summary>v2.2: result of a download speed test (kbit/s, -2 = failed).</summary>
+    /// <summary>v2.3: measured latency (WireGuard handshake time) shown as the ping badge.</summary>
+    public void SetPing(string id, int ms) => OnUi(() =>
+    {
+        if (Detached) return;
+        var s = Servers.FirstOrDefault(x => x.Id == id);
+        if (s == null) return;
+        s.PingMs = ms;
+        Save(); ServersChanged?.Invoke();
+    });
+
     public void SetSpeed(string id, int kbps) => OnUi(() =>
     {
         if (Detached) return;
@@ -279,7 +310,7 @@ public sealed class AppSettings
     public static string ServersDir => Path.Combine(Dir, "servers");
     static string OrderPath => Path.Combine(ServersDir, "order.txt");
     // what is on disk (id → json / ovpn text) so Save() only touches changed files
-    readonly Dictionary<string, string> diskJson = new(), diskOvpn = new();
+    readonly Dictionary<string, string> diskJson = new(), diskOvpn = new(), diskWg = new();
     string diskOrder = "";
 
     public static AppSettings Load()
@@ -296,6 +327,9 @@ public sealed class AppSettings
         s.LifetimeSince ??= DateTime.Now;
         if (OperatingSystem.IsMacOS()) { s.Mode = ConnectionMode.Proxy; s.KillSwitch = false; }   // macOS: proxy mode only (no TUN yet)
         s.LoadServers();
+        s.ApplyDoh();
+        // SSTP / L2TP / OpenVPN resolve server names through DohResolver (mode + per-protocol switch)
+        HostResolver.Hook = (h, proto) => DohResolver.Resolve(h, proto, ipv6: true);
         return s;
     }
 
@@ -323,6 +357,8 @@ public sealed class AppSettings
                         e.Id = id;
                         var of = Path.Combine(ServersDir, id + ".ovpn");
                         if (File.Exists(of)) { e.OvpnText = File.ReadAllText(of); diskOvpn[id] = e.OvpnText; }
+                        var wf = Path.Combine(ServersDir, id + ".conf");
+                        if (File.Exists(wf)) { e.WgText = File.ReadAllText(wf); diskWg[id] = e.WgText; }
                         Servers.Add(e);
                         diskJson[id] = json;
                     }
@@ -352,6 +388,7 @@ public sealed class AppSettings
     public void Save()
     {
         if (Detached) return;
+        ApplyDoh();
         try
         {
             lock (saveLock)
@@ -386,6 +423,12 @@ public sealed class AppSettings
                 if (!diskOvpn.TryGetValue(s.Id, out var oo) || oo != s.OvpnText) { WriteAtomic(op, s.OvpnText); diskOvpn[s.Id] = s.OvpnText; }
             }
             else if (diskOvpn.Remove(s.Id)) TryDelete(op);
+            var wp = Path.Combine(ServersDir, s.Id + ".conf");
+            if (s.Protocol == TunnelProtocol.WireGuard && s.WgText != null)
+            {
+                if (!diskWg.TryGetValue(s.Id, out var wo) || wo != s.WgText) { WriteAtomic(wp, s.WgText); diskWg[s.Id] = s.WgText; }
+            }
+            else if (diskWg.Remove(s.Id)) TryDelete(wp);
         }
         var order = string.Join("\n", list.Select(x => x.Id).Distinct());
         if (order != diskOrder) { WriteAtomic(OrderPath, order); diskOrder = order; }
@@ -394,7 +437,8 @@ public sealed class AppSettings
         {
             TryDelete(Path.Combine(ServersDir, id + ".json"));
             TryDelete(Path.Combine(ServersDir, id + ".ovpn"));
-            diskJson.Remove(id); diskOvpn.Remove(id);
+            TryDelete(Path.Combine(ServersDir, id + ".conf"));
+            diskJson.Remove(id); diskOvpn.Remove(id); diskWg.Remove(id);
         }
     }
 
@@ -468,6 +512,9 @@ public sealed class AppSettings
                 // SNI only for OpenVPN over TCP and only when the user enabled custom SNI
                 cfg.SniEnabled = SniEnabled && SplitList(SniList).Count > 0; cfg.SniList = SplitList(SniList);
                 return new OpenVpnClient(pr, cfg, log, "win");
+            case TunnelProtocol.WireGuard:
+                var wg = s.Wg() ?? throw new IOException("The WireGuard config of this server is missing or broken – edit or import it again");
+                return new WireGuardClient(wg, log) { Resolver = (h, ct) => DohResolver.ResolveOne(h, "wg", ct: ct) };
             default:
                 return new SstpClient(cfg, log);
         }

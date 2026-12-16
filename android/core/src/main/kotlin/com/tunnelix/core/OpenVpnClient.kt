@@ -122,7 +122,7 @@ class OpenVpnClient(
             val sid = ByteArray(8).also { rnd.nextBytes(it) }
             val plain = byteArrayOf((P_HARD_RESET_CLIENT_V2 shl 3).toByte()) + sid + byteArrayOf(0, 0, 0, 0, 0)
             val pkt = wrap?.wrap(plain) ?: plain
-            val addr = InetAddress.getAllByName(host).let { a -> a.firstOrNull { it is Inet4Address } ?: a.first() }
+            val addr = HostResolver.resolve(host, "ovpn").let { a -> a.firstOrNull { it is Inet4Address } ?: a.first() }
             val t0 = System.nanoTime()
             fun check(r: ByteArray): Int {
                 val p = wrap?.unwrap(r) ?: r
@@ -497,7 +497,7 @@ class OpenVpnClient(
         }
 
         private fun resolve(h: String): InetAddress {
-            val all = InetAddress.getAllByName(h)
+            val all = HostResolver.resolve(h, "ovpn")
             return all.firstOrNull { it is Inet4Address } ?: all.first()
         }
 

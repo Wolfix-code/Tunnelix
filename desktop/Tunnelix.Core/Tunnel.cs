@@ -1,5 +1,21 @@
 namespace Tunnelix.Core;
 
+/// <summary>
+/// v2.3: how the protocol clients turn a server name into addresses. The app plugs in its encrypted-DNS resolver
+/// (<c>Hook(host, protocol)</c>, protocol = "sstp", "l2tp", "ovpn"); without a hook the system DNS is used.
+/// </summary>
+public static class HostResolver
+{
+    public static Func<string, string, System.Net.IPAddress[]>? Hook { get; set; }
+
+    public static System.Net.IPAddress[] Resolve(string host, string protocol)
+    {
+        if (System.Net.IPAddress.TryParse(host.Trim('[', ']'), out var ip)) return new[] { ip };
+        var h = Hook;
+        return h != null ? h(host, protocol) : System.Net.Dns.GetHostAddresses(host);
+    }
+}
+
 /// <summary>A connected IP tunnel (SSTP, L2TP/IPsec or OpenVPN). All three clients expose exactly this surface.</summary>
 public interface IIpTunnel
 {
@@ -19,7 +35,7 @@ public interface IIpTunnel
     void SendIpPacket(byte[] buf, int off, int len);
 }
 
-public enum TunnelProtocol { Sstp, L2tp, OpenVpn }
+public enum TunnelProtocol { Sstp, L2tp, OpenVpn, WireGuard }
 
 /// <summary>TCP MSS clamping for packets entering a tunnel (like OpenVPN's mssfix).</summary>
 public static class Mss

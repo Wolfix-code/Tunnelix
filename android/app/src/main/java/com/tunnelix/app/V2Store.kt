@@ -125,6 +125,20 @@ object V2Store {
         changed()
     }
 
+    /** v2.3: scanner "Create servers" – appended at the END (the order of the list never changes), duplicates skipped. */
+    fun appendServers(items: List<V2Server>): Int {
+        val fresh = synchronized(this) {
+            val f = V2Link.dedup(items, list)
+            list.addAll(f)
+            if (selectedId.isEmpty() && list.isNotEmpty()) selectedId = list[0].id
+            f
+        }
+        if (fresh.isEmpty()) return 0
+        changed()
+        geoLookup(fresh.filter { it.countryCode.isEmpty() }.map { it.id })
+        return fresh.size
+    }
+
     fun lookupCountry(id: String) = geoLookup(listOf(id))
 
     fun update(s: V2Server) {

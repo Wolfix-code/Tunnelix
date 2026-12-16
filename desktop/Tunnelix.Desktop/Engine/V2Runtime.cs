@@ -558,9 +558,10 @@ public sealed class V2Tester
     {
         try
         {
+            // v2.3: resolved like the connection (DoH when enabled), before the 3 s connect timer starts
+            var addrs = IPAddress.TryParse(host, out var ip) ? new[] { ip } : await Task.Run(() => DohResolver.Resolve(host, "v2", ipv6: true, ct), ct);
             using var c = new CancellationTokenSource(3000);
             using var link = CancellationTokenSource.CreateLinkedTokenSource(ct, c.Token);
-            var addrs = IPAddress.TryParse(host, out var ip) ? new[] { ip } : await Dns.GetHostAddressesAsync(host, link.Token);
             var a = addrs.FirstOrDefault(x => x.AddressFamily == AddressFamily.InterNetwork) ?? addrs.FirstOrDefault();
             if (a == null) return -1;
             using var s = new Socket(a.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
@@ -613,8 +614,22 @@ public sealed class V2Tester
             var batch = list.Skip(b).Take(batchSize).Select(s => s).ToList();
             foreach (var s in batch) Running[s.Id] = 1;
             Notify();
+            // v2.3: names resolved by the app (DoH when enabled) – Xray gets the IPs; results stay on the original entries
+            var xr = new ConcurrentDictionary<string, V2Server>();
+            try
+            {
+                if (DohResolver.EnabledFor("v2"))
+                    Parallel.ForEach(batch.Where(s => !DohResolver.IsLiteral(s.Host)), new ParallelOptions { MaxDegreeOfParallelism = 16, CancellationToken = my.Token },
+                        s => xr[s.Id] = DohResolver.ForXray(s));
+            }
+            catch (OperationCanceledException) { break; }
+            V2Server R(V2Server s) => xr.TryGetValue(s.Id, out var c) ? c : s;
             // insecure TLS servers: learn the certificate pin first (Xray no longer has allowInsecure)
-            try { Parallel.ForEach(batch.Where(s => s.Insecure && s.PinSha256.Length == 0 && s.Security == "tls"), new ParallelOptions { MaxDegreeOfParallelism = 16, CancellationToken = my.Token }, s => CertProbe.Prepare(s)); }
+            try
+            {
+                Parallel.ForEach(batch.Where(s => s.Insecure && s.PinSha256.Length == 0 && s.Security == "tls"), new ParallelOptions { MaxDegreeOfParallelism = 16, CancellationToken = my.Token },
+                    s => { var r = R(s); CertProbe.Prepare(r); if (!ReferenceEquals(r, s)) s.PinSha256 = r.PinSha256; });
+            }
             catch (OperationCanceledException) { break; }
             var live = batch.ToList();
             int basePort = 0, otherFails = 0;
@@ -624,7 +639,7 @@ public sealed class V2Tester
             {
                 // v2.2.1: fresh ports for every attempt – a port taken in the meantime no longer fails the whole batch
                 basePort = FindBase(live.Count);
-                x = new XrayProcess(XrayConfig.BuildTest(live, basePort, opts), "test");
+                x = new XrayProcess(XrayConfig.BuildTest(live.Select(R).ToList(), basePort, opts), "test");
                 current = x;
                 if (x.WaitStarted(8000, my.Token)) break;
                 why = x.FailReason ?? x.LastLines(3);
@@ -699,9 +714,10 @@ public sealed class V2Tester
             int ms = -1;
             try
             {
-                if (s.Insecure && s.PinSha256.Length == 0 && s.Security == "tls") CertProbe.Prepare(s);
+                var r = DohResolver.ForXray(s);
+                if (s.Insecure && s.PinSha256.Length == 0 && s.Security == "tls") { CertProbe.Prepare(r); if (!ReferenceEquals(r, s)) s.PinSha256 = r.PinSha256; }
                 int port = FindBase(1);
-                using var x = new XrayProcess(XrayConfig.BuildTest(new[] { s }, port, opts), "one" + seq);
+                using var x = new XrayProcess(XrayConfig.BuildTest(new[] { r }, port, opts), "one" + seq);
                 if (x.WaitStarted(8000)) ms = MeasureAsync(port, url, CancellationToken.None).GetAwaiter().GetResult().ms;
             }
             catch { }
@@ -756,9 +772,10 @@ public sealed class V2Tester
             int kbps = -2;
             try
             {
-                if (s.Insecure && s.PinSha256.Length == 0 && s.Security == "tls") CertProbe.Prepare(s);
+                var r = DohResolver.ForXray(s);
+                if (s.Insecure && s.PinSha256.Length == 0 && s.Security == "tls") { CertProbe.Prepare(r); if (!ReferenceEquals(r, s)) s.PinSha256 = r.PinSha256; }
                 int port = FindBase(1);
-                using var x = new XrayProcess(XrayConfig.BuildTest(new[] { s }, port, opts), "speed");
+                using var x = new XrayProcess(XrayConfig.BuildTest(new[] { r }, port, opts), "speed");
                 current = x;
                 if (!x.WaitStarted(8000, my.Token)) throw new IOException(x.FailReason ?? "Xray did not start");
                 kbps = SpeedTest.Measure(new WebProxy($"socks5://127.0.0.1:{port}"), my.Token);

@@ -257,7 +257,7 @@ class SstpClient(
     }
 
     private fun resolve(host: String): InetAddress {
-        val all = InetAddress.getAllByName(host)
+        val all = HostResolver.resolve(host, "sstp")
         return all.firstOrNull { it is Inet4Address } ?: all.first()
     }
 

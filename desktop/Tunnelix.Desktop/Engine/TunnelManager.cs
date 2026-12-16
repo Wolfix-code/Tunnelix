@@ -169,7 +169,9 @@ public sealed class TunnelManager : ITunnel
         try
         {
             var t = Dns.GetHostAddressesAsync(host);
-            return t.Wait(3000) ? t.Result.Where(a => a.AddressFamily == AddressFamily.InterNetwork).ToList() : new();
+            var l = t.Wait(3000) ? t.Result.Where(a => a.AddressFamily == AddressFamily.InterNetwork).ToList() : new();
+            foreach (var a in DohResolver.Cached(host)) if (!l.Contains(a)) l.Add(a);   // v2.3: the address DoH gave
+            return l;
         }
         catch { return new(); }
     }
@@ -293,6 +295,7 @@ public sealed class TunnelManager : ITunnel
                         if (info.ServerAddress != null) keepIps.Add(info.ServerAddress);
                         if (info.ServerAddress != null && !info.ViaProxy && string.IsNullOrWhiteSpace(cfg.FallbackIp)) cfg.FallbackIp = info.ServerAddress.ToString();
                         try { foreach (var a in Dns.GetHostAddresses(cfg.Host)) if (a.AddressFamily == AddressFamily.InterNetwork && !keepIps.Contains(a)) keepIps.Add(a); } catch { }
+                        foreach (var a in DohResolver.Cached(cfg.Host)) if (!keepIps.Contains(a)) keepIps.Add(a);
                     }
                     if (info.ServerAddress != null) liveIps = new() { info.ServerAddress };
                     if (killFw) { Net.ReleaseKillSwitch(quiet: guarded && !KillSwitchActive); killFw = false; }
@@ -513,9 +516,12 @@ public sealed class TunnelManager : ITunnel
                 long runRx = 0, runTx = 0;
                 try
                 {
+                    // v2.3: the app resolves the name (DoH when enabled); Xray gets the IP, SNI / Host keep the name
+                    var run = DohResolver.ForXray(srv);
                     if (srv.Insecure && srv.Security == "tls" && srv.PinSha256.Length == 0 && srv.Protocol != "hysteria2")
                     {
-                        if (!CertProbe.Prepare(srv)) throw new IOException($"{srv.Address} is not reachable (TLS handshake failed)");
+                        if (!CertProbe.Prepare(run)) throw new IOException($"{srv.Address} is not reachable (TLS handshake failed)");
+                        if (!ReferenceEquals(run, srv)) srv.PinSha256 = run.PinSha256;
                         if (srv.PinSha256.Length > 0) { log.I($"Self-signed certificate – pinned {srv.PinSha256[..16]}… (replaces the removed allowInsecure)"); V2Updated?.Invoke(srv); }
                     }
                     var o = st.XrayOptions(tunMode);
@@ -525,11 +531,11 @@ public sealed class TunnelManager : ITunnel
                     if (killFw && KillSwitchActive)
                     {
                         // failover / reconnect while blocked: open the path to the (new) server
-                        foreach (var a in Resolve(srv.Host)) if (!keepIps.Contains(a)) keepIps.Add(a);
+                        foreach (var a in Resolve(run.Host)) if (!keepIps.Contains(a)) keepIps.Add(a);
                         Net.EngageKillSwitch(keepIps);
                     }
-                    log.I($"Starting Xray {XrayCore.Version}: {srv.ProtocolLabel} · {srv.TransportLabel} → {srv.Address}  ({(tunMode ? "VPN / TUN" : "proxy")} mode)");
-                    x = new XrayProcess(XrayConfig.Build(srv, o), "main", OnXrayLine);
+                    log.I($"Starting Xray {XrayCore.Version}: {srv.ProtocolLabel} · {srv.TransportLabel} → {srv.Address}{(ReferenceEquals(run, srv) ? "" : " (" + run.Host + ")")}  ({(tunMode ? "VPN / TUN" : "proxy")} mode)");
+                    x = new XrayProcess(XrayConfig.Build(run, o), "main", OnXrayLine);
                     xray = x;
                     if (!x.WaitStarted(25000, tk.Cts.Token))
                     {
@@ -558,7 +564,7 @@ public sealed class TunnelManager : ITunnel
                             catch (Exception e) { log.W("Could not set the Windows proxy: " + e.Message); }
                         }
                     }
-                    var srvIps = Resolve(srv.Host);
+                    var srvIps = Resolve(run.Host);
                     liveIps = srvIps;
                     if (ks) { keepIps = srvIps.ToList(); }
                     if (killFw) { Net.ReleaseKillSwitch(quiet: guarded && !KillSwitchActive); killFw = false; }

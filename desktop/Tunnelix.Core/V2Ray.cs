@@ -123,7 +123,7 @@ public sealed class XrayOptions
 public static class V2Link
 {
     public static readonly string[] Schemes = { "vless://", "vmess://", "trojan://", "ss://", "hysteria2://", "hy2://" };
-    public static readonly string[] Unsupported = { "tuic://", "hysteria://", "wireguard://", "ssr://", "socks://", "http://", "https://" };
+    public static readonly string[] Unsupported = { "tuic://", "hysteria://", "ssr://", "socks://", "http://", "https://" };
 
     public static bool LooksLikeLink(string s)
     {
@@ -143,6 +143,7 @@ public static class V2Link
             var line = raw.Trim().Trim('\r', '\uFEFF');
             if (line.Length == 0 || line.StartsWith('#') || line.StartsWith("//")) continue;
             if (!line.Contains("://")) continue;
+            if (line.StartsWith("wireguard://", StringComparison.OrdinalIgnoreCase) || line.StartsWith("wg://", StringComparison.OrdinalIgnoreCase)) continue;   // v2.3: WireGuard list
             if (Unsupported.Any(u => line.StartsWith(u, StringComparison.OrdinalIgnoreCase))) { uns++; continue; }
             if (!LooksLikeLink(line)) { bad++; continue; }
             try { var s = Parse(line); if (s != null) ok.Add(s); else bad++; }

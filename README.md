@@ -6,7 +6,7 @@
 
 **Multi-protocol VPN & proxy client for Android, Windows, Linux and macOS**
 
-SSTP · L2TP/IPsec · OpenVPN · V2Ray (Xray-core) 
+SSTP · L2TP/IPsec · OpenVPN · WireGuard · V2Ray (Xray-core) 
 
 [![Build](https://github.com/Wolfix-code/Tunnelix/actions/workflows/build.yml/badge.svg)](https://github.com/Wolfix-code/Tunnelix/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/Wolfix-code/Tunnelix?logo=github&color=6E56CF)](https://github.com/Wolfix-code/Tunnelix/releases/latest)
@@ -32,10 +32,13 @@ SSTP · L2TP/IPsec · OpenVPN · V2Ray (Xray-core)
 
 ## Features
 
-- **SSTP, L2TP/IPsec and OpenVPN** implemented natively in Kotlin and C# – no `openvpn.exe`, TAP driver or system VPN profile.
+- **SSTP, L2TP/IPsec, OpenVPN and WireGuard** implemented natively in Kotlin and C# – no `openvpn.exe`, TAP or WireGuard driver, or system VPN profile.
+  WireGuard with WARP reserved bytes, noise and AmneziaWG options; free Cloudflare WARP configs in Discover.
 - **V2Ray** via Xray-core: VLESS (REALITY), VMess, Trojan, Shadowsocks, Hysteria2; TCP, WS, gRPC, HTTPUpgrade, XHTTP, mKCP, QUIC.
   Subscriptions (with or without a link) with auto-update, latency tests, QR codes, TLS fragment, Mux.
 - **VPN Gate** browser with live handshake checks and automatic mirror updates.
+- **IP scanner**: working IPs in CDN or any ranges (TCP, TLS / HTTP, real delay, speed) and working WARP endpoints.
+- **Encrypted DNS** (DoH / DoT) for server names when the system DNS is filtered – per protocol.
 - **VPN mode** (whole device) or **proxy mode** (local SOCKS5 + HTTP, optional system proxy, LAN sharing with optional login).
 - Kill switch, DNS / IPv6 leak protection, cover SNI, split tunnelling (domains, IP ranges, Iran preset), auto-reconnect.
 - Status, log and per-site **Requests** view; in-app update check from GitHub Releases.

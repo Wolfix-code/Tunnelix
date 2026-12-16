@@ -198,7 +198,7 @@ public sealed class SstpClient : IIpTunnel
     static IPAddress Resolve(string host)
     {
         if (IPAddress.TryParse(host, out var ip)) return ip;
-        var all = Dns.GetHostAddresses(host);
+        var all = HostResolver.Resolve(host, "sstp");
         return all.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork) ?? all.First();
     }
 

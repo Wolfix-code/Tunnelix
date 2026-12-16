@@ -75,7 +75,7 @@ class IpsecTransport(
     // ------------------------------------------------------------------ public
 
     fun connect() {
-        val all = InetAddress.getAllByName(host)
+        val all = HostResolver.resolve(host, "l2tp")
         server = all.firstOrNull { it is Inet4Address } ?: throw IOException("L2TP/IPsec needs an IPv4 server address")
         serverAddress = server
         localIp = DatagramSocket().use { s -> s.connect(server, 500); s.localAddress }.let { if (it.isAnyLocalAddress) InetAddress.getByName("10.0.0.2") else it }
@@ -595,7 +595,7 @@ class IpsecTransport(
     companion object {
         /** Liveness probe: sends an IKE main-mode proposal to UDP 500 and measures the reply. */
         fun probe(host: String, timeoutMs: Int = 4000, protector: SocketProtector = SocketProtector.NONE): Int {
-            val addr = InetAddress.getAllByName(host).firstOrNull { it is Inet4Address } ?: throw IOException("No IPv4 address")
+            val addr = HostResolver.resolve(host, "l2tp").firstOrNull { it is Inet4Address } ?: throw IOException("No IPv4 address")
             val t = IpsecTransport(host, "probe", object : VpnLogger { override fun log(level: Char, msg: String) {} }, protector, timeoutMs)
             return t.probeOnce(addr, timeoutMs)
         }

@@ -18,8 +18,8 @@ android {
         applicationId = "com.tunnelix.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 15
-        versionName = "2.2.1"
+        versionCode = 16
+        versionName = "2.3.0"
     }
 
     // One APK per CPU type plus a universal one. Xray-core (libv2ray.aar) ships 32- and 64-bit ARM only.

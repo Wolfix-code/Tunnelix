@@ -156,7 +156,7 @@ private class NotSupported(msg: String) : Exception(msg)
 
 object V2Link {
     val schemes = listOf("vless://", "vmess://", "trojan://", "ss://", "hysteria2://", "hy2://")
-    private val unsupportedSchemes = listOf("tuic://", "hysteria://", "wireguard://", "ssr://", "socks://", "http://", "https://")
+    private val unsupportedSchemes = listOf("tuic://", "hysteria://", "ssr://", "socks://", "http://", "https://")
 
     fun looksLikeLink(s: String): Boolean { val t = s.trim(); return schemes.any { t.startsWith(it, ignoreCase = true) } }
 
@@ -169,6 +169,7 @@ object V2Link {
             val line = raw.trim().trim('\r', '\uFEFF')
             if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) continue
             if (!line.contains("://")) continue
+            if (line.startsWith("wireguard://", true) || line.startsWith("wg://", true)) continue   // v2.3: WireGuard list
             if (unsupportedSchemes.any { line.startsWith(it, ignoreCase = true) }) { uns++; continue }
             if (!looksLikeLink(line)) { bad++; continue }
             try { val s = parse(line); if (s != null) ok.add(s) else bad++ }

@@ -65,8 +65,8 @@ class MainActivity : Activity(), VpnHub.Listener {
     companion object {
         const val REQ_VPN = 10; const val REQ_SAVE_LOG = 11; const val REQ_NOTIF = 12; const val REQ_OVPN = 13; const val REQ_SAVE_REQ = 14; const val REQ_QR_SCAN = 15; const val REQ_QR_IMAGE = 16
         /** v1.5: Home / Discover tabs. */
-        val TABS = listOf(PROTO_SSTP, PROTO_L2TP, PROTO_OVPN, "v2")
-        val TAB_LABELS = listOf("SSTP" to R.drawable.ic_vpn_key, "L2TP" to R.drawable.ic_lock, "OpenVPN" to R.drawable.ic_router, "V2Ray" to R.drawable.ic_flash_on)
+        val TABS = listOf(PROTO_SSTP, PROTO_L2TP, PROTO_OVPN, "v2", PROTO_WG)
+        val TAB_LABELS = listOf("SSTP" to R.drawable.ic_vpn_key, "L2TP" to R.drawable.ic_lock, "OpenVPN" to R.drawable.ic_router, "V2Ray" to R.drawable.ic_flash_on, "WG" to R.drawable.ic_swap)
         private const val MAX_LOG_LINES_SHOWN = 1500
     }
 
@@ -77,7 +77,7 @@ class MainActivity : Activity(), VpnHub.Listener {
     private var darkApplied = false
 
     private lateinit var content: FrameLayout
-    private val pages = arrayOfNulls<View>(4)
+    private val pages = arrayOfNulls<View>(5)    // Home, Discover, Settings, Status, v2.3: IP scanner (last)
     private val navViews = ArrayList<Triple<LinearLayout, ImageView, TextView>>()
     private lateinit var headerDot: View
     private lateinit var headerState: TextView
@@ -140,10 +140,14 @@ class MainActivity : Activity(), VpnHub.Listener {
     private var autoScroll = true
     private var logLinesShown = 0
 
-    private val storeListener: () -> Unit = { refreshServers() }
+    private val storeListener: () -> Unit = { refreshServers(); if (page == 1 && prefs.discoverTab == PROTO_WG) wg.refreshDiscover() }
     private val testListener: () -> Unit = { refreshServers(); updateTestBanner() }
     // v1.4: V2Ray
     private lateinit var v2: V2Pages
+    /** v2.3: WireGuard screens and the IP scanner page. */
+    private lateinit var wg: WgPages
+    private lateinit var scanner: ScannerPage
+    private lateinit var wgDiscover: View
     private var pendingKind = "sstp"
     private val v2StoreListener: () -> Unit = { if (pages[0] != null) { v2.refresh(); updateHero() }; v2.refreshSubs() }
     private val v2TestListener: () -> Unit = { if (pages[0] != null) v2.refresh(); updateTestBanner() }
@@ -166,6 +170,8 @@ class MainActivity : Activity(), VpnHub.Listener {
         Store.init(this)
         V2Store.init(this)
         v2 = V2Pages(this, prefs)
+        wg = WgPages(this, prefs)
+        scanner = ScannerPage(this, prefs)
         darkApplied = isDarkWanted()
         setTheme(if (darkApplied) R.style.AppTheme_Dark else R.style.AppTheme_Light)
         super.onCreate(savedInstanceState)
@@ -296,7 +302,7 @@ class MainActivity : Activity(), VpnHub.Listener {
             setPadding(dp(8), dp(8), dp(8), dp(10))
             elevation = Ui.dpf(8f)
         }
-        val items = listOf("Home" to R.drawable.ic_home, "Discover" to R.drawable.ic_public, "Settings" to R.drawable.ic_settings, "Status" to R.drawable.ic_description)
+        val items = listOf("Home" to R.drawable.ic_home, "Discover" to R.drawable.ic_public, "Settings" to R.drawable.ic_settings, "Status" to R.drawable.ic_description, "Scanner" to R.drawable.ic_search)
         items.forEachIndexed { i, (label, ic) ->
             val col = Ui.vbox(this).apply { gravity = Gravity.CENTER_HORIZONTAL; isClickable = true; setOnClickListener { if (page != i) showPage(i, true) } }
             val pill = FrameLayout(this)
@@ -318,7 +324,7 @@ class MainActivity : Activity(), VpnHub.Listener {
         val prev = page
         page = i
         if (pages[i] == null) {
-            pages[i] = when (i) { 0 -> buildHome(); 1 -> buildDiscover(); 2 -> buildSettings(); else -> buildLogs() }
+            pages[i] = when (i) { 0 -> buildHome(); 1 -> buildDiscover(); 2 -> buildSettings(); 3 -> buildLogs(); else -> scanner.build() }
             pages[i]!!.visibility = View.GONE
             content.addView(pages[i], FrameLayout.LayoutParams(MP, MP))
             if (i == 3) reloadLog()
@@ -339,6 +345,25 @@ class MainActivity : Activity(), VpnHub.Listener {
             if (animate) Anim.textColor(tv, if (sel) p.text else p.dim) else tv.setTextColor(if (sel) p.text else p.dim)
         }
         if (i == 3) { updateStatusCard(); if (logsTab == 1) scrollLogToEnd() }
+        if (i == 4) scanner.onShow() else if (prev == 4) scanner.onHide()
+    }
+
+    // ---------- v2.3: IP scanner / WireGuard entry points
+
+    /** From a V2Ray server's menu: scanner with SNI, Host and port of [s] filled in. */
+    internal fun openScanner(s: com.tunnelix.core.V2Server?) {
+        scanner.useTemplate(s, prefill = s != null)
+        showPage(4, true)
+    }
+
+    /** WireGuard mode of the scanner (WARP endpoint search) – [s] null = the selected / first WireGuard config. */
+    internal fun openScannerWg(s: ServerEntry?) {
+        showPage(4, true)
+        scanner.useWg(s)
+    }
+
+    internal fun addWgText(text: String, source: String) {
+        if (wg.addText(text, source) > 0 && pages[0] != null && prefs.homeTab == "v2") toast("WireGuard configs are on Home › WG")
     }
 
     private fun cycleTheme() {
@@ -494,6 +519,7 @@ class MainActivity : Activity(), VpnHub.Listener {
             emptyText.text = when (pr) {
                 PROTO_L2TP -> "Add a server or pick one on Discover."
                 PROTO_OVPN -> "Import a .ovpn file or pick one on Discover."
+                PROTO_WG -> "Import a .conf file, paste wireguard:// links or get a free WARP config on Discover."
                 else -> "Add host:port or fetch servers on Discover."
             }
             seenServers.clear()
@@ -571,6 +597,7 @@ class MainActivity : Activity(), VpnHub.Listener {
     /** v1.5: "+" of a classic list. */
     private fun addServer(anchor: View?) {
         when (prefs.classicProto) {
+            PROTO_WG -> wg.addMenu(anchor)
             PROTO_L2TP -> l2tpDialog(null)
             PROTO_OVPN -> {
                 if (anchor == null) { ovpnPickFile(); return }
@@ -737,6 +764,13 @@ class MainActivity : Activity(), VpnHub.Listener {
         m.menu.add(0, 5, 5, if (s.status == LastStatus.OK) "Mark as not working (✗)" else "Mark as working (✓)")
         m.menu.add(0, 6, 6, "Reset status")
         m.menu.add(0, 7, 7, "Delete")
+        if (s.protocol == PROTO_WG) {
+            m.menu.add(0, 20, 3, "Show QR code")
+            m.menu.add(0, 21, 3, "Copy wireguard:// link")
+            m.menu.add(0, 22, 3, "Copy .conf text")
+            m.menu.add(0, 23, 3, "Export .conf file…")
+            m.menu.add(0, 24, 3, "Scan for a working endpoint…")
+        }
         m.setOnMenuItemClickListener {
             when (it.itemId) {
                 0 -> if (connected) SstpVpnService.disconnect(this) else connect(s.id)   // SSTP list
@@ -747,8 +781,13 @@ class MainActivity : Activity(), VpnHub.Listener {
                 4 -> Store.move(s.id, true)
                 5 -> Store.toggleStatusManually(s.id)
                 6 -> Store.clearStatus(s.id)
+                20 -> wg.showQr(s)
+                21 -> wg.copyLink(s)
+                22 -> wg.copyConf(s)
+                23 -> wg.export(s)
+                24 -> openScannerWg(s)
                 7 -> if (connected) toast("Disconnect before deleting this server")
-                     else confirm("Delete ${s.name}?" + if (s.protocol == PROTO_OVPN) " Its .ovpn file is removed from the device." else "", "Delete") { Store.remove(listOf(s.id)) }
+                     else confirm("Delete ${s.name}?" + when (s.protocol) { PROTO_OVPN -> " Its .ovpn file is removed from the device."; PROTO_WG -> " Its WireGuard config (with the private key) is removed from the device."; else -> "" }, "Delete") { Store.remove(listOf(s.id)) }
             }
             true
         }
@@ -908,6 +947,7 @@ class MainActivity : Activity(), VpnHub.Listener {
     // ---------- v1.5: L2TP/IPsec and OpenVPN dialogs
 
     private fun editServer(s: ServerEntry) = when (s.protocol) {
+        PROTO_WG -> wg.editDialog(s)
         PROTO_L2TP -> l2tpDialog(s)
         PROTO_OVPN -> ovpnDialog(s, Store.readProfile(s.id) ?: "")
         else -> serverDialog(s)
@@ -1030,12 +1070,13 @@ class MainActivity : Activity(), VpnHub.Listener {
         val box = FrameLayout(this)
         sstpDiscover = buildSstpDiscover()
         v2Discover = v2.buildDiscover()
+        wgDiscover = wg.buildDiscover()
         box.addView(sstpDiscover, FrameLayout.LayoutParams(MP, MP))
         box.addView(v2Discover, FrameLayout.LayoutParams(MP, MP))
+        box.addView(wgDiscover, FrameLayout.LayoutParams(MP, MP))
         root.addView(box, lp(MP, 0, 1f))
-        val isV2 = prefs.discoverTab == "v2"
-        sstpDiscover.visibility = if (isV2) View.GONE else View.VISIBLE
-        v2Discover.visibility = if (isV2) View.VISIBLE else View.GONE
+        val cur = discoverPane(prefs.discoverTab)
+        for (v in listOf(sstpDiscover, v2Discover, wgDiscover)) v.visibility = if (v === cur) View.VISIBLE else View.GONE
         applyDiscoverProto()
         return root
     }
@@ -1044,12 +1085,14 @@ class MainActivity : Activity(), VpnHub.Listener {
         val was = prefs.discoverTab
         prefs.discoverTab = tab
         styleSegmented(discoverSeg, TABS.indexOf(tab).coerceAtLeast(0)); slideSegment(discoverSeg, TABS.indexOf(tab).coerceAtLeast(0))
-        val show = if (tab == "v2") v2Discover else sstpDiscover
-        val hide = if (tab == "v2") sstpDiscover else v2Discover
-        if (show.visibility != View.VISIBLE) Anim.switchPage(hide.takeIf { it.visibility == View.VISIBLE }, show, tab == "v2")
-        if (tab != "v2" && was != tab) applyDiscoverProto()
+        val show = discoverPane(tab)
+        val hide = listOf(sstpDiscover, v2Discover, wgDiscover).firstOrNull { it !== show && it.visibility == View.VISIBLE }
+        if (show.visibility != View.VISIBLE) Anim.switchPage(hide, show, TABS.indexOf(tab) > TABS.indexOf(was))
+        if (show === sstpDiscover && was != tab) applyDiscoverProto()
         hideKeyboard()
     }
+
+    private fun discoverPane(tab: String): View = when (tab) { "v2" -> v2Discover; PROTO_WG -> wgDiscover; else -> sstpDiscover }
 
     /** v1.5: the VPN Gate page serves SSTP, L2TP and OpenVPN; only texts, options and row actions differ. */
     private fun applyDiscoverProto() {
@@ -1342,7 +1385,7 @@ class MainActivity : Activity(), VpnHub.Listener {
         runOnUiThread { updateMirrorLabel() }; null
     } catch (e: Exception) { VpnHub.w("Mirror list failed: ${e.message}"); "Mirror list failed: ${e.message}" }
 
-    private fun fetchProxy(): Pair<Proxy?, String?> {
+    internal fun fetchProxy(): Pair<Proxy?, String?> {
         val useProxy = prefs.fetchUseProxy && prefs.proxyEnabled && prefs.proxyHost.isNotBlank()
         if (!useProxy) return AppNet.proxy()   // v1.5.3: connected → through the tunnel
         val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress(prefs.proxyHost.trim(), prefs.proxyPort))
@@ -1870,6 +1913,67 @@ class MainActivity : Activity(), VpnHub.Listener {
         inputBlock(dnsBlock, "DNS servers", etDns); watch(etDns) { prefs.dnsList = it }
         dnsBlock.visibility = if (prefs.customDnsEnabled) View.VISIBLE else View.GONE
         net.addView(dnsBlock)
+
+        // v2.3: encrypted DNS for server names (DoH / DoT) when the system DNS is filtered or poisoned
+        val doh = section(v, "Encrypted DNS for servers", R.drawable.ic_lock, p.accent2)
+        val dohModes = listOf("OFF" to "Off", "AUTO" to "Auto", "ALWAYS" to "Always")
+        val dohChip = valueChip(dohModes.firstOrNull { it.first == prefs.dohMode.uppercase() }?.second ?: "Auto")
+        val dohBody = Ui.vbox(this)
+        doh.addView(settingRow("Mode", "Auto: only when the system DNS fails or gives a filtered address. Always: every server name. The resolved IP is used, the name stays as SNI / Host.", dohChip) {
+            val m = PopupMenu(this, dohChip)
+            dohModes.forEachIndexed { i, (_, label) -> m.menu.add(0, i, i, label) }
+            m.setOnMenuItemClickListener { mi ->
+                prefs.dohMode = dohModes[mi.itemId].first; prefs.applyDoh()
+                (dohChip.getChildAt(0) as TextView).text = dohModes[mi.itemId].second
+                Anim.show(dohBody, prefs.dohMode != "OFF")
+                true
+            }
+            m.show()
+        })
+        doh.addView(Ui.divider(this))
+        fun dohToggle(title: String, get: () -> Boolean, set: (Boolean) -> Unit) {
+            dohBody.addView(settingRow(title, null, Toggle(this, get()) { set(it); prefs.applyDoh() }, compact = false)); dohBody.addView(Ui.divider(this))
+        }
+        dohToggle("SSTP", { prefs.dohSstp }) { prefs.dohSstp = it }
+        dohToggle("L2TP/IPsec", { prefs.dohL2tp }) { prefs.dohL2tp = it }
+        dohToggle("OpenVPN", { prefs.dohOvpn }) { prefs.dohOvpn = it }
+        dohToggle("V2Ray", { prefs.dohV2 }) { prefs.dohV2 = it }
+        dohToggle("WireGuard", { prefs.dohWg }) { prefs.dohWg = it }
+        val etDoh = Ui.input(this, "https://1.1.1.1/dns-query", prefs.dohServers,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, mono = true).apply {
+            minLines = 3; maxLines = 9; gravity = Gravity.TOP or Gravity.START; isSingleLine = false; setHorizontallyScrolling(false); textSize = 12.5f
+        }
+        inputBlock(dohBody, "Servers – one per line (https://…/dns-query or tls://IP)", etDoh)
+        watch(etDoh) { prefs.dohServers = it.trim(); prefs.applyDoh() }
+        val dohResult = Ui.text(this, "", 12f, p.dim, mono = true).apply { setTextIsSelectable(true) }
+        val dohBtns = Ui.hbox(this).apply { setPadding(dp(16), 0, dp(16), dp(6)) }
+        lateinit var testBtn: LinearLayout
+        testBtn = Ui.button(this, "Test", R.drawable.ic_bolt, primary = false) {
+            val list = prefs.dohServers.split('\n', ',', ' ', '\t').map { it.trim() }.filter { it.isNotEmpty() }
+            if (list.isEmpty()) { toast("The list is empty"); return@button }
+            testBtn.isEnabled = false; testBtn.alpha = 0.6f
+            dohResult.text = "Testing ${list.size} server(s)…"
+            Thread {
+                val lines = java.util.Collections.synchronizedList(ArrayList<Pair<Int, String>>())
+                val pool = java.util.concurrent.Executors.newFixedThreadPool(minOf(6, list.size))
+                list.forEachIndexed { i, srv -> pool.execute {
+                    val (ok, ms, msg) = runCatching { DohResolver.testServer(srv) }.getOrElse { Triple(false, 0, it.message ?: "error") }
+                    lines += i to (if (ok) "✓ $ms ms  " else "✗ ") + srv + if (ok) "" else " – $msg"
+                } }
+                pool.shutdown(); pool.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS)
+                val text = lines.sortedBy { it.first }.joinToString("\n") { it.second }
+                VpnHub.i("DoH test:\n$text")
+                runOnUiThread { dohResult.text = text; testBtn.isEnabled = true; testBtn.alpha = 1f }
+            }.apply { isDaemon = true }.start()
+        }
+        dohBtns.addView(testBtn)
+        dohBtns.addView(Ui.button(this, "Defaults", R.drawable.ic_refresh, primary = false) {
+            etDoh.setText(DohResolver.DEFAULTS.joinToString("\n")); DohResolver.clearCache(); toast("Default DoH servers restored")
+        }, lp(WC, WC, l = 8))
+        dohBody.addView(dohBtns)
+        dohBody.addView(dohResult, lp(MP, WC, l = 16, r = 16, t = 4, b = 14))
+        dohBody.visibility = if (prefs.dohMode.uppercase() != "OFF") View.VISIBLE else View.GONE
+        doh.addView(dohBody)
 
         // App
         val app = section(v, "Behaviour", R.drawable.ic_bolt, p.orange)
@@ -2478,6 +2582,8 @@ class MainActivity : Activity(), VpnHub.Listener {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (wg.onActivityResult(requestCode, resultCode, data)) return
+        if (scanner.onActivityResult(requestCode, resultCode, data)) return
         when (requestCode) {
             REQ_VPN -> {
                 val id = pendingConnectId; pendingConnectId = null
@@ -2498,7 +2604,10 @@ class MainActivity : Activity(), VpnHub.Listener {
             }
             REQ_QR_SCAN -> {
                 val text = data?.getStringExtra(QrScanActivity.EXTRA_TEXT)
-                if (resultCode == RESULT_OK && !text.isNullOrBlank()) { openHome("v2"); v2.addQrCodes(listOf(text), "") }
+                if (resultCode == RESULT_OK && !text.isNullOrBlank()) {
+                    if (WgServers.looksLike(text)) { openHome(PROTO_WG); wg.addText(text, "QR code") }
+                    else { openHome("v2"); v2.addQrCodes(listOf(text), "") }
+                }
             }
             REQ_QR_IMAGE -> {
                 val uri = data?.data ?: return
@@ -2506,7 +2615,11 @@ class MainActivity : Activity(), VpnHub.Listener {
                 Thread {
                     val r = runCatching { Qr.decodeUri(this, uri) }
                     runOnUiThread {
-                        r.onSuccess { openHome("v2"); v2.addQrCodes(it, "in the picture") }
+                        r.onSuccess { codes ->
+                            val wgCodes = codes.filter { c -> WgServers.looksLike(c) }
+                            if (wgCodes.isNotEmpty()) { openHome(PROTO_WG); wg.addText(wgCodes.joinToString("\n"), "QR code") }
+                            if (wgCodes.size < codes.size || codes.isEmpty()) { if (wgCodes.isEmpty()) openHome("v2"); v2.addQrCodes(codes - wgCodes.toSet(), "in the picture") }
+                        }
                             .onFailure { toast("Cannot read the picture: ${it.message}") }
                     }
                 }.start()

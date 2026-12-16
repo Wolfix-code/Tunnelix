@@ -2,6 +2,8 @@ using System.Net;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Media;
+using Tunnelix.Desktop.Engine;
 using Avalonia.Threading;
 using Tunnelix.Desktop.Controls;
 using Tunnelix.Desktop.Shell;
@@ -35,13 +37,17 @@ public sealed class SettingsView : UserControl
         tV4 = null!, tV6 = null!, tDns = null!, tDnsLeak = null!, tTaskbar = null!, tReconnect = null!, tKill = null!, tAnim = null!, tTray = null!,
         tFrag = null!, tMux = null!, tForceFp = null!, tAutoSel = null!, tFailover = null!;
     ChoiceBox cSsl = null!, cAuth = null!, cFp = null!;
+    // v2.3: encrypted DNS for server names
+    ChoiceBox cDoh = null!;
+    TextBox iDohServers = null!;
+    TSwitch tDohSstp = null!, tDohL2tp = null!, tDohOvpn = null!, tDohV2 = null!, tDohWg = null!;
 
     public void Bind(AppCore c)
     {
         core = c;
         building = true;
         saveTimer.Tick += (_, _) => { saveTimer.Stop(); SaveFromUi(); };
-        foreach (var card in new[] { Appearance(), Mode(), Bypass(), V2Ray(), Tls(), Auth(), Proxy(), Network(), App(), AutoUpdate(), Updates() }) stack.Children.Add(card);
+        foreach (var card in new[] { Appearance(), Mode(), Bypass(), V2Ray(), Tls(), Auth(), Proxy(), Network(), Doh(), App(), AutoUpdate(), Updates() }) stack.Children.Add(card);
         var dock = new DockPanel();
         var header = UiKit.PageHeader("Settings", "Changes are saved automatically and apply to the next connection");
         DockPanel.SetDock(header, Dock.Top);
@@ -167,7 +173,7 @@ public sealed class SettingsView : UserControl
         };
         iLocalPort.TextChanged += (_, _) => ModeUi();
         ModeUi();
-        var list = new List<Control> { Applies("Applies to: SSTP · L2TP · OpenVPN · V2Ray"), segMode, modeHint };
+        var list = new List<Control> { Applies("Applies to: SSTP · L2TP · OpenVPN · V2Ray · WireGuard"), segMode, modeHint };
         list.AddRange(proxyRows);
         list.Add(lanAuthRow); list.Add(lanRow); list.Add(lanHint);
         return Card("Connection mode", G.Network, list.ToArray());
@@ -193,7 +199,7 @@ public sealed class SettingsView : UserControl
         iBypass.TextChanged += (_, _) => BypassUi();
         BypassUi();
         return Card("Direct (bypass) list", G.Globe,
-            Applies("Applies to: SSTP · L2TP · OpenVPN · V2Ray"),
+            Applies("Applies to: SSTP · L2TP · OpenVPN · V2Ray · WireGuard"),
             new SettingRow("Bypass the tunnel for these addresses", "Matching sites use your normal internet instead of the VPN", tBypass) { Divider = false },
             new SettingRow("Iran preset", $"All *.ir domains and Iranian IP ranges ({BypassRules.IranCidrs.Count:N0} ranges) go direct", tIran),
             new FieldRow("Rules", iBypass), hint);
@@ -247,7 +253,7 @@ public sealed class SettingsView : UserControl
         iCoverSni.IsEnabled = S.HideGateSni;
         tHideSni.Toggled += on => iCoverSni.IsEnabled = on;
         return Card("TLS & SNI", G.Lock,
-            Applies("Custom SNI: SSTP, OpenVPN over TCP and V2Ray (plain TLS only – not REALITY).  Hide the VPN Gate name: SSTP.  TLS version / verify certificate: SSTP, OpenVPN, V2Ray.  Not used by L2TP/IPsec (no TLS)."),
+            Applies("Custom SNI: SSTP, OpenVPN over TCP and V2Ray (plain TLS only – not REALITY).  Hide the VPN Gate name: SSTP.  TLS version / verify certificate: SSTP, OpenVPN, V2Ray.  Not used by L2TP/IPsec or WireGuard (no TLS)."),
             new SettingRow("Custom SNI", "Send another server name in the TLS handshake. Several values separated by commas are tried in order until one connects.", tSni) { Divider = false },
             new FieldRow("SNI value(s)", iSni),
             new SettingRow("Hide the VPN Gate name (SNI)", "Don't send *.opengw.net in the clear – filters detect it. A neutral name is sent instead (custom SNI above takes priority; off when certificates are verified).", tHideSni),
@@ -261,7 +267,7 @@ public sealed class SettingsView : UserControl
         cAuth = new ChoiceBox(Enum.GetValues<AuthMethod>().Select(a => a.Label()).ToArray()) { Width = 300, SelectedIndex = (int)S.AuthMethod };
         cAuth.SelectionChanged += _ => Changed();
         return Card("Authentication", G.Key,
-            Applies("Applies to: SSTP · L2TP/IPsec.  OpenVPN authenticates with its certificates and username/password; V2Ray with its link."),
+            Applies("Applies to: SSTP · L2TP/IPsec.  OpenVPN authenticates with its certificates and username/password; V2Ray with its link; WireGuard with its keys."),
             new SettingRow("Method", "VPN Gate servers: user vpn / password vpn (set per server)", cAuth) { Divider = false });
     }
 
@@ -278,7 +284,7 @@ public sealed class SettingsView : UserControl
         tProxy.Toggled += _ => ProxyEnable();
         ProxyEnable();
         return Card("HTTP proxy", G.Network,
-            Applies("Applies to: SSTP · OpenVPN over TCP · V2Ray.  Not L2TP/IPsec or OpenVPN over UDP – UDP can't pass an HTTP proxy."),
+            Applies("Applies to: SSTP · OpenVPN over TCP · V2Ray.  Not L2TP/IPsec, OpenVPN over UDP or WireGuard – UDP can't pass an HTTP proxy."),
             new SettingRow("Use HTTP proxy", "Send the VPN connection itself through an HTTP CONNECT proxy (upstream)", tProxy) { Divider = false },
             new RowOf(new FieldRow("Host", iProxyHost), new FieldRow("Port", iProxyPort)),
             new RowOf(new FieldRow("Username", iProxyUser), new FieldRow("Password", iProxyPass)),
@@ -298,7 +304,7 @@ public sealed class SettingsView : UserControl
         tV6.Toggled += _ => { if (!tV4.IsChecked && !tV6.IsChecked) { tV6.IsChecked = true; core.Toast("At least IPv4 or IPv6 must stay enabled."); } };
         tDnsLeak = T(S.BlockDnsLeak);
         return Card("Network", G.Globe,
-            Applies("MTU: all protocols (V2Ray: the TUN adapter).  MRU: SSTP · L2TP (PPP).  IPv4 / IPv6, DNS and leak protection: all protocols."),
+            Applies("MTU: all protocols (V2Ray: the TUN adapter) except WireGuard, which uses the MTU of its config.  MRU: SSTP · L2TP (PPP).  IPv4 / IPv6, DNS and leak protection: all protocols."),
             new RowOf(new FieldRow("MRU  (SSTP, L2TP)", iMru), new FieldRow("MTU  (all)", iMtu)),
             new SettingRow("Enable IPv4", null, tV4),
             new SettingRow("Enable IPv6", "Used only if the server offers IPv6 – otherwise IPv6 is blocked while connected to prevent leaks", tV6),
@@ -319,7 +325,7 @@ public sealed class SettingsView : UserControl
         tTray = T(S.MinimizeToTray);
         var openDir = UiKit.Button("Open", G.FolderOpen, ButtonKind.Secondary, () => core.OpenFolder(AppSettings.Dir));
         return Card("Application", G.App,
-            Applies("Auto-reconnect and kill switch apply to SSTP · L2TP · OpenVPN · V2Ray."),
+            Applies("Auto-reconnect and kill switch apply to SSTP · L2TP · OpenVPN · V2Ray · WireGuard."),
             new SettingRow("Floating traffic widget", "A small always-on-top card with the live speed and data usage while connected (drag it anywhere; double-click opens Tunnelix). The tray tooltip shows the same numbers.", tTaskbar) { Divider = false },
             new SettingRow("Auto-reconnect", "Reconnect automatically when the connection drops", tReconnect),
             new SettingRow("Kill switch", "If the connection drops unexpectedly, block the internet until it reconnects or you press Disconnect. The local network stays reachable; the bypass list is blocked too. VPN mode: " +
@@ -390,6 +396,51 @@ public sealed class SettingsView : UserControl
 
     // ------------------------------------------------------------------ save
 
+    Border Doh()
+    {
+        cDoh = new ChoiceBox("Off – only the system DNS", "Auto – when the system DNS fails or looks filtered", "Always – encrypted DNS first")
+        { SelectedIndex = (int)S.DohMode, HorizontalAlignment = HorizontalAlignment.Stretch };
+        tDohSstp = T(S.DohSstp); tDohL2tp = T(S.DohL2tp); tDohOvpn = T(S.DohOvpn); tDohV2 = T(S.DohV2); tDohWg = T(S.DohWg);
+        iDohServers = I(S.DohServers, "https://1.1.1.1/dns-query\ntls://9.9.9.9").Multiline(4);
+        iDohServers.FontFamily = new FontFamily("Cascadia Mono, Consolas, DejaVu Sans Mono, monospace");
+        var result = UiKit.Info("");
+        result.TextWrapping = TextWrapping.Wrap;
+        result.IsVisible = false;
+        FlatButton? test = null;
+        test = UiKit.Button("Test servers", G.Bolt, ButtonKind.Secondary, async () =>
+        {
+            SaveFromUi();
+            var list = DohResolver.Servers.ToList();
+            test!.IsEnabled = false;
+            result.IsVisible = true;
+            result.Text = $"Testing {list.Count} server(s)…";
+            try
+            {
+                var res = await Task.WhenAll(list.Select(s => DohResolver.TestServerAsync(s)));
+                result.Text = string.Join("\n", list.Select((s, i) => (res[i].ok ? "✓ " : "✗ ") + s + " – " + (res[i].ok ? $"{res[i].ms} ms · {res[i].info}" : res[i].info)));
+                int ok = res.Count(r => r.ok);
+                core.Log.I($"DoH test: {ok} of {list.Count} server(s) answered");
+            }
+            finally { test.IsEnabled = true; }
+        }, "Resolves www.google.com through every server in the list");
+        var reset = UiKit.Button("Defaults", G.Refresh, ButtonKind.Ghost, () => { iDohServers.Text = string.Join("\n", DohResolver.Defaults); SaveFromUi(); }, "Restore the built-in server list");
+        var protos = new WrapPanel { ItemSpacing = 18, LineSpacing = 8 };
+        foreach (var (name, t) in new[] { ("SSTP", tDohSstp), ("L2TP", tDohL2tp), ("OpenVPN", tDohOvpn), ("V2Ray", tDohV2), ("WireGuard", tDohWg) })
+            protos.Children.Add(UiKit.Labeled(name, t));
+        var protoRow = new FieldRow("Use for", protos);
+        var serversRow = new FieldRow("Servers (https://IP/dns-query or tls://IP, one per line – tried in order, the first two at once)", iDohServers);
+        var bar = UiKit.Bar(result, test, reset);
+        void DohUi() { protoRow.IsEnabled = serversRow.IsEnabled = cDoh.SelectedIndex != (int)DohMode.Off; }
+        DohUi();
+        cDoh.SelectionChanged += _ => { Changed(); DohUi(); };
+        return Card("Encrypted DNS (DoH / DoT)", G.Lock,
+            Applies("Resolves the server names (not the websites) through encrypted DNS when the system DNS is poisoned – for tests and connections. The address goes to the protocol; SSTP / V2Ray keep the name as SNI. Servers with an IP address skip it."),
+            new SettingRow("Mode", null, cDoh) { Divider = false },
+            protoRow,
+            serversRow,
+            bar);
+    }
+
     void SaveFromUi()
     {
         if (building || core == null) return;
@@ -432,6 +483,12 @@ public sealed class SettingsView : UserControl
         if (cFp.SelectedIndex >= 0) S.V2Fingerprint = AppCore.Fingerprints[cFp.SelectedIndex];
         S.V2ForceFingerprint = tForceFp.IsChecked;
         S.V2Dns = iV2Dns.T().Trim();
+        // DoH
+        if (cDoh.SelectedIndex >= 0) S.DohMode = (DohMode)cDoh.SelectedIndex;
+        S.DohSstp = tDohSstp.IsChecked; S.DohL2tp = tDohL2tp.IsChecked; S.DohOvpn = tDohOvpn.IsChecked; S.DohV2 = tDohV2.IsChecked; S.DohWg = tDohWg.IsChecked;
+        var dohBad = iDohServers.T().Split(new[] { '\n', '\r', ',', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).Where(x => DohResolver.Normalize(x).Length == 0).ToList();
+        UiKit.SetError(iDohServers, dohBad.Count > 0 ? "Not https:// or tls://: " + string.Join(", ", dohBad.Take(3)) : null);
+        S.DohServers = iDohServers.T().Trim();
         S.V2AutoSelect = tAutoSel.IsChecked;
         S.V2Failover = tFailover.IsChecked;
         var u = iTestUrl.T().Trim();

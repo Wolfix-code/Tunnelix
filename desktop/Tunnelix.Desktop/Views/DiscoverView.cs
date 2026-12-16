@@ -18,23 +18,23 @@ public sealed class DiscoverView : UserControl
 {
     AppCore core = null!;
     AppSettings S => core.Settings;
-    readonly Segmented tabs = new() { Height = 44, HorizontalAlignment = HorizontalAlignment.Left, Width = 520 };
+    readonly Segmented tabs = new() { Height = 44, HorizontalAlignment = HorizontalAlignment.Left, Width = 640 };
     readonly Panel host = new();
-    Control sstpPane = null!, gatePane = null!, v2Pane = null!;
+    Control sstpPane = null!, gatePane = null!, v2Pane = null!, wgPane = null!;
 
     public void Bind(AppCore c)
     {
         core = c;
         tabs.Items = c.Vm.ProtocolTabs;
-        tabs.SelectedIndex = Math.Clamp(S.DiscoverTab, 0, 3);
+        tabs.SelectedIndex = Math.Clamp(S.DiscoverTab, 0, 4);
         tabs.PropertyChanged += (_, e) => { if (e.Property == Segmented.SelectedIndexProperty) ShowTab(tabs.SelectedIndex); };
         var tabRow = new Panel { Height = 60 };
         tabRow.Children.Add(tabs);
-        tabRow.SizeChanged += (_, e) => tabs.Width = Math.Min(520, Math.Max(300, e.NewSize.Width));
-        sstpPane = BuildSstp(); gatePane = BuildGate(); v2Pane = BuildV2();
-        host.Children.Add(sstpPane); host.Children.Add(gatePane); host.Children.Add(v2Pane);
+        tabRow.SizeChanged += (_, e) => tabs.Width = Math.Min(640, Math.Max(300, e.NewSize.Width));
+        sstpPane = BuildSstp(); gatePane = BuildGate(); v2Pane = BuildV2(); wgPane = c.BuildWgDiscover();
+        host.Children.Add(sstpPane); host.Children.Add(gatePane); host.Children.Add(v2Pane); host.Children.Add(wgPane);
         var dock = new DockPanel();
-        var header = UiKit.PageHeader("Discover", "Free servers from VPN Gate and V2Ray subscriptions");
+        var header = UiKit.PageHeader("Discover", "Free servers from VPN Gate, V2Ray subscriptions and WireGuard (WARP)");
         DockPanel.SetDock(header, Dock.Top); DockPanel.SetDock(tabRow, Dock.Top);
         dock.Children.Add(header); dock.Children.Add(tabRow); dock.Children.Add(host);
         Content = new PageScroller(dock, 430, 430).Host;
@@ -43,12 +43,15 @@ public sealed class DiscoverView : UserControl
         ShowTab(tabs.SelectedIndex);
     }
 
+    public void SelectTab(int i) => tabs.SelectedIndex = Math.Clamp(i, 0, 4);
+
     void ShowTab(int i)
     {
         if (S.DiscoverTab != i) { S.DiscoverTab = i; core.Save(); }
         sstpPane.IsVisible = i == 0;
         gatePane.IsVisible = i is 1 or 2;
         v2Pane.IsVisible = i == 3;
+        wgPane.IsVisible = i == 4;
         if (i is 1 or 2) ApplyGateProtocol();
         if (i == 3) FillSubs();
     }

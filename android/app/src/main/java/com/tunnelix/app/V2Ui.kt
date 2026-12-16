@@ -294,7 +294,15 @@ class V2Pages(private val a: MainActivity, private val prefs: Prefs) {
         addText(text)
     }
 
-    private fun addText(text: String) {
+    private fun addText(text0: String) {
+        // v2.3: wireguard:// lines go to the WireGuard list
+        var text = text0
+        val wgLines = text.lines().filter { l -> l.trim().let { it.startsWith("wireguard://", true) || it.startsWith("wg://", true) } }
+        if (wgLines.isNotEmpty()) {
+            a.addWgText(wgLines.joinToString("\n"), "V2Ray paste")
+            text = text.lines().filter { it !in wgLines }.joinToString("\n")
+            if (text.isBlank()) return
+        }
         val group = subFilter().takeIf { it.isNotEmpty() && it != "-" && V2Store.sub(it)?.url.isNullOrBlank() } ?: ""
         Thread {
             val r = V2Store.addLinks(text, group)
@@ -355,6 +363,7 @@ class V2Pages(private val a: MainActivity, private val prefs: Prefs) {
         m.menu.add(0, 8, 3, "Show QR code")
         m.menu.add(0, 4, 4, "Details")
         m.menu.add(0, 9, 4, "Edit")
+        m.menu.add(0, 10, 4, "Scan IPs for this config…")
         m.menu.add(0, 5, 5, "Rename")
         m.menu.add(0, 6, 6, "Delete")
         m.setOnMenuItemClickListener {
@@ -369,6 +378,7 @@ class V2Pages(private val a: MainActivity, private val prefs: Prefs) {
                 6 -> a.confirm("Delete ${s.name}?", "Delete") { V2Store.remove(listOf(s.id)) }
                 8 -> qrDialog(s)
                 9 -> editDialog(s)
+                10 -> a.openScanner(s)
             }
             true
         }

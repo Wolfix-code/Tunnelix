@@ -154,7 +154,7 @@ public partial class HomeView : UserControl
         On(MoreBtn, (c, b) => c.MoreMenu(b));
         On(AddBtn, (c, _) => c.AddServerDialog());
         On(QuickAddBtn, (c, _) => c.QuickAdd());
-        On(ImportBtn, (c, _) => c.ImportOvpnFile());
+        On(ImportBtn, (c, _) => { if (c.CurProto == TunnelProtocol.WireGuard) c.ImportWgFiles(); else c.ImportOvpnFile(); });
         On(TestCancelBtn, (c, _) => c.CancelTest());
         On(V2PasteBtn, (c, _) => c.PasteV2FromClipboard());
         On(V2QrBtn, (c, b) => c.V2QrMenu(b));

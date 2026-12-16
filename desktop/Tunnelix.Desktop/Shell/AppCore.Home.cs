@@ -11,8 +11,8 @@ public sealed partial class AppCore
     List<ServerEntry> view = new();
     readonly Dictionary<string, ServerRow> rowCache = new();
 
-    public TunnelProtocol CurProto => Settings.HomeTab switch { 1 => TunnelProtocol.L2tp, 2 => TunnelProtocol.OpenVpn, _ => TunnelProtocol.Sstp };
-    public static string ProtoName(TunnelProtocol p) => p switch { TunnelProtocol.L2tp => "L2TP/IPsec", TunnelProtocol.OpenVpn => "OpenVPN", _ => "SSTP" };
+    public TunnelProtocol CurProto => Settings.HomeTab switch { 1 => TunnelProtocol.L2tp, 2 => TunnelProtocol.OpenVpn, 4 => TunnelProtocol.WireGuard, _ => TunnelProtocol.Sstp };
+    public static string ProtoName(TunnelProtocol p) => p switch { TunnelProtocol.L2tp => "L2TP/IPsec", TunnelProtocol.OpenVpn => "OpenVPN", TunnelProtocol.WireGuard => "WireGuard", _ => "SSTP" };
 
     void ApplyHomeProtocol()
     {
@@ -21,6 +21,7 @@ public sealed partial class AppCore
         {
             TunnelProtocol.L2tp => "Paste an L2TP host and press Enter",
             TunnelProtocol.OpenVpn => "Paste an .ovpn file path and press Enter",
+            TunnelProtocol.WireGuard => "Paste wireguard:// links, a .conf text or file path and press Enter",
             _ => "Paste host:port and press Enter",
         };
         Vm.SstpEmptyText = $"No {ProtoName(p)} servers yet";
@@ -28,6 +29,7 @@ public sealed partial class AppCore
         {
             TunnelProtocol.L2tp => "Paste a host above or pick one on Discover.",
             TunnelProtocol.OpenVpn => "Import an .ovpn file or pick one on Discover.",
+            TunnelProtocol.WireGuard => "Import a .conf file, paste a wireguard:// link or get a free WARP config on Discover.",
             _ => "Paste host:port above or fetch servers on Discover.",
         };
         if (Window?.HomePage is { } h)
@@ -35,6 +37,7 @@ public sealed partial class AppCore
             {
                 TunnelProtocol.L2tp => "Connection test (IKE, IPsec, L2TP and PPP login, ✓ / ✗ marks) or download speed test",
                 TunnelProtocol.OpenVpn => "Connection test (TLS handshake, login and IP config, ✓ / ✗ marks) or download speed test",
+                TunnelProtocol.WireGuard => "Connection test (WireGuard handshake, ✓ / ✗ marks with the handshake time) or download speed test",
                 _ => "Connection test (full SSTP + PPP handshake, ✓ / ✗ marks) or download speed test",
             });
         RefreshServers();
@@ -66,6 +69,7 @@ public sealed partial class AppCore
             if (active) b.Add(new(MainViewModel.StateTextFor(st).TrimEnd('…'), connected ? Tint.Green : Tint.Orange, connected ? G.Lock : null));
             else if (testing) b.Add(new("Testing…", Tint.Orange));
             if (s.Protocol == TunnelProtocol.OpenVpn) b.Add(new(s.OvpnTcp ? "TCP" : "UDP", Tint.Accent));
+            if (s.Protocol == TunnelProtocol.WireGuard) WgBadges(s, b);
             if (s.DlKbps > 0) b.Add(new("↓ " + SpeedTest.Format(s.DlKbps), Tint.Green, G.Download));
             else if (s.DlKbps == -2) b.Add(new("speed test failed", Tint.Red, G.Download));
             if (s.SpeedMbps > 0) b.Add(new($"{s.SpeedMbps:0} Mbps", Tint.Accent, G.Speed));
@@ -178,7 +182,7 @@ public sealed partial class AppCore
         m.Item("Test this server", () => Tester.Test(new[] { s }));
         m.Item("Download speed test", () => RunSpeedTest(new[] { s }));
         m.Separator();
-        m.Item("Edit…", () => EditServer(s));
+        m.Item("Edit…", () => { if (s.Protocol == TunnelProtocol.WireGuard) EditWg(s); else EditServer(s); });
         m.Item("Duplicate", () =>
         {
             var c = s.Clone(); c.Id = Guid.NewGuid().ToString(); c.Name += " (copy)";
@@ -187,6 +191,7 @@ public sealed partial class AppCore
         });
         m.Item("Copy address", () => CopyText(s.Protocol == TunnelProtocol.OpenVpn ? $"{s.Host}:{s.Port}" : s.Address));
         if (s.Protocol == TunnelProtocol.OpenVpn && s.OvpnText != null) m.Item("Export .ovpn file…", () => ExportOvpn(s));
+        if (s.Protocol == TunnelProtocol.WireGuard) WgServerMenu(m, s);
         m.Item("Move to top", () => { Settings.Servers.Remove(s); Settings.Servers.Insert(0, s); SaveServers(); });
         m.Separator();
         m.Item("Mark as working  ✓", () => Settings.SetStatusManual(s.Id, LastStatus.Ok));
@@ -224,6 +229,7 @@ public sealed partial class AppCore
         var p = CurProto;
         m.Item("Add server…", AddServerDialog);
         if (p == TunnelProtocol.OpenVpn) m.Item("Import .ovpn file(s)…", ImportOvpnFile);
+        if (p == TunnelProtocol.WireGuard) WgMoreMenu(m);
         if (Tester.Busy) m.Item("Cancel test", Tester.Cancel);
         else
         {
@@ -306,7 +312,8 @@ public sealed partial class AppCore
     {
         var text = Vm.QuickAddText.Trim();
         var proto = CurProto;
-        if (text.Length == 0) { if (proto == TunnelProtocol.OpenVpn) ImportOvpnFile(); else AddServerDialog(); return; }
+        if (text.Length == 0) { if (proto == TunnelProtocol.OpenVpn) ImportOvpnFile(); else if (proto == TunnelProtocol.WireGuard) ImportWgFiles(); else AddServerDialog(); return; }
+        if (proto == TunnelProtocol.WireGuard) { if (QuickAddWg(text)) Vm.QuickAddText = ""; return; }
         if (proto == TunnelProtocol.OpenVpn)
         {
             var path = text.Trim('"');
@@ -409,6 +416,7 @@ public sealed partial class AppCore
 
     public async void AddServerDialog()
     {
+        if (CurProto == TunnelProtocol.WireGuard) { AddWgDialog(); return; }
         var r = await ServerDialog.Show(Window, this, null, CurProto);
         if (r != null) AddServer(r);
     }

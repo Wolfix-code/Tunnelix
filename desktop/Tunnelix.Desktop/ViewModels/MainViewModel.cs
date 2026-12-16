@@ -22,17 +22,17 @@ public sealed partial class MainViewModel : ObservableObject
     partial void OnHomeTabChanged(int value)
     {
         OnPropertyChanged(nameof(IsV2Tab)); OnPropertyChanged(nameof(IsSstpTab));
-        OnPropertyChanged(nameof(ServersTitle)); OnPropertyChanged(nameof(CurrentServers)); OnPropertyChanged(nameof(ShowImport));
+        OnPropertyChanged(nameof(ServersTitle)); OnPropertyChanged(nameof(CurrentServers)); OnPropertyChanged(nameof(ShowImport)); OnPropertyChanged(nameof(ImportText));
         HomeTabChanged?.Invoke();
     }
     public event Action? HomeTabChanged;
 
     [RelayCommand] void ShowPage(string page) { if (int.TryParse(page, out var p)) Page = p; }
 
-    /// <summary>Tabs of the Home / Discover segmented control (SSTP | L2TP | OpenVPN | V2Ray).</summary>
+    /// <summary>Tabs of the Home / Discover segmented control (SSTP | L2TP | OpenVPN | V2Ray | WireGuard).</summary>
     public IReadOnlyList<Tunnelix.Desktop.Controls.SegmentItem> ProtocolTabs { get; } = new Tunnelix.Desktop.Controls.SegmentItem[]
     {
-        new("SSTP", Glyph.Shield), new("L2TP", Glyph.Key), new("OpenVPN", Glyph.Lock), new("V2Ray", Glyph.Bolt),
+        new("SSTP", Glyph.Shield), new("L2TP", Glyph.Key), new("OpenVPN", Glyph.Lock), new("V2Ray", Glyph.Bolt), new("WireGuard", Glyph.Network),
     };
 
     // ------------------------------------------------------------------ theme
@@ -107,8 +107,9 @@ public sealed partial class MainViewModel : ObservableObject
     public string ServersTitle => IsV2Tab ? V2Title : SstpTitle;
     partial void OnSstpTitleChanged(string value) => OnPropertyChanged(nameof(ServersTitle));
     partial void OnV2TitleChanged(string value) => OnPropertyChanged(nameof(ServersTitle));
-    /// <summary>"Import .ovpn" is offered on the OpenVPN tab only.</summary>
-    public bool ShowImport => HomeTab == 2;
+    /// <summary>"Import .ovpn" on the OpenVPN tab, "Import .conf" on the WireGuard tab.</summary>
+    public bool ShowImport => HomeTab is 2 or 4;
+    public string ImportText => HomeTab == 4 ? "Import .conf" : "Import .ovpn";
 
     [ObservableProperty] public partial string QuickAddText { get; set; } = "";
     [ObservableProperty] public partial string V2PasteText { get; set; } = "";

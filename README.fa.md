@@ -6,7 +6,7 @@
 
 **کلاینت VPN و پروکسی چندپروتکلی برای اندروید، ویندوز، لینوکس و macOS**
 
-SSTP · L2TP/IPsec · OpenVPN · V2Ray (Xray-core) 
+SSTP · L2TP/IPsec · OpenVPN · WireGuard · V2Ray (Xray-core) 
 
 [![Build](https://github.com/Wolfix-code/Tunnelix/actions/workflows/build.yml/badge.svg)](https://github.com/Wolfix-code/Tunnelix/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/Wolfix-code/Tunnelix?logo=github&color=6E56CF)](https://github.com/Wolfix-code/Tunnelix/releases/latest)
@@ -34,9 +34,12 @@ SSTP · L2TP/IPsec · OpenVPN · V2Ray (Xray-core)
 
 ## ویژگی‌ها
 
-- **SSTP، L2TP/IPsec و OpenVPN** که مستقیم با Kotlin و C# پیاده شده‌اند؛ بدون `openvpn.exe`، درایور TAP یا پروفایل VPN سیستم.
+- **SSTP، L2TP/IPsec، OpenVPN و WireGuard** که مستقیم با Kotlin و C# پیاده شده‌اند؛ بدون `openvpn.exe`، درایور TAP یا WireGuard، یا پروفایل VPN سیستم.
+  WireGuard با reserved مخصوص WARP، نویز و تنظیمات AmneziaWG؛ کانفیگ رایگان Cloudflare WARP در Discover.
 - **V2Ray** با Xray-core: پروتکل‌های VLESS (REALITY)، VMess، Trojan، Shadowsocks و Hysteria2. اشتراک (با لینک یا بدون لینک) با به‌روزرسانی خودکار، تست پینگ، QR، TLS fragment و Mux.
 - **VPN Gate** با بررسی زنده‌بودن سرور و به‌روزرسانی خودکار آینه‌ها.
+- **اسکنر IP**: پیدا کردن IPهای سالم در رنج‌های CDN یا هر رنج دلخواه (TCP، TLS / HTTP، تأخیر واقعی، سرعت) و endpointهای سالم WARP.
+- **DNS رمزگذاری‌شده** (DoH / DoT) برای نام سرورها وقتی DNS سیستم فیلتر شده است – جدا برای هر پروتکل.
 - **حالت VPN** برای کل دستگاه یا **حالت Proxy** (SOCKS5 + HTTP محلی، پروکسی سیستم، اشتراک در شبکهٔ محلی با رمز اختیاری).
 - Kill switch، جلوگیری از نشت DNS و IPv6، SNI پوششی، تونل جزئی (دامنه، رنج IP، گزینهٔ ایران)، اتصال مجدد خودکار.
 - صفحه‌های Status، Log و Requests؛ بررسی نسخهٔ جدید از GitHub Releases داخل برنامه.

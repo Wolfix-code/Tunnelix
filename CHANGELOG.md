@@ -1,5 +1,34 @@
 # Changelog
 
+## 2.3.0
+
+### New
+- **WireGuard** (all platforms) with Tunnelix's own engine – no driver, no external library, no system VPN profile.
+  Import `.conf` files (several at once), `wireguard://` links (paste) and QR codes; export as `.conf`, link or QR code.
+  The editor covers every field (private key with *Generate*, address, DNS, MTU, peer key, preshared key, endpoint,
+  allowed IPs, keepalive) plus anti-filter options: Cloudflare WARP *reserved* bytes, noise packets before each
+  handshake (`wnoise`) and AmneziaWG (Jc/Jmin/Jmax, S1/S2, H1–H4, I1–I5). Test connection and download speed test
+  work as for the other protocols.
+- **Discover → WireGuard**: *Generate & add* creates a free Cloudflare WARP config (optional WARP+ key, choice of
+  endpoint and port). The private key is created on the device; Cloudflare only receives the public key. Public
+  `wireguard://` lists from GitHub can be fetched, tested by handshake and added with multi-select; *Clear list* empties them.
+- **Encrypted DNS for servers** (Settings): server names are resolved over DNS-over-HTTPS / DNS-over-TLS when the
+  system DNS fails or returns a filtered address (*Auto*), for every name (*Always*) or never (*Off*). It can be turned
+  on or off for SSTP, L2TP/IPsec, OpenVPN, V2Ray and WireGuard separately. The server list (Cloudflare, Google, Quad9,
+  OpenDNS, AdGuard by default) is editable and has a *Test* button. The original name stays as TLS SNI / Host header.
+- **IP scanner** (new page, last in the navigation): finds working IPs in CDN ranges (Cloudflare, Fastly, Gcore,
+  CloudFront presets) or any list of CIDRs, ranges, single IPs and IPv6 – pasted, from a file or a URL, and saved as
+  named lists. Stages: TCP → TLS / HTTP with your SNI → real delay through a V2Ray config → optional speed test.
+  Results can be sorted, copied, exported (CSV / TXT), turned into servers (*Name @ IP*, added at the end of the list)
+  or used as a config's address. Open it from a V2Ray server's menu to fill in SNI, Host and port.
+- **IP scanner – WireGuard mode**: finds Cloudflare WARP addresses and ports that answer a real WireGuard handshake on
+  your network; a result can become a new server or the endpoint of an existing one.
+
+### Changed
+- `wireguard://` links are no longer counted as unsupported; pasted or scanned in the V2Ray tab they go to the
+  WireGuard list.
+- The V2Ray ping, real-delay and speed tests and the connection use the encrypted DNS setting.
+
 ## 2.2.1
 
 ### Fixed

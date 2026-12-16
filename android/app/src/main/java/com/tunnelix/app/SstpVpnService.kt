@@ -144,6 +144,8 @@ class SstpVpnService : VpnService() {
     }
 
     private fun startWorker(server: ServerEntry) {
+        // v2.3: DoH lookups (reconnects, WireGuard endpoint) must not loop through our own tunnel
+        DohResolver.protector = protector
         val old = worker
         token.stop = true
         val newToken = RunToken()
@@ -498,6 +500,7 @@ class SstpVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        DohResolver.protector = SocketProtector.NONE
         token.stop = true
         client?.let { c -> Thread { c.disconnect() }.start() }
         closeTun()

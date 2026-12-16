@@ -70,7 +70,7 @@ public sealed class IpsecTransport
     public void Connect()
     {
         server = IPAddress.TryParse(host, out var ip) && ip.AddressFamily == AddressFamily.InterNetwork ? ip
-            : Dns.GetHostAddresses(host).FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork)
+            : HostResolver.Resolve(host, "l2tp").FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork)
               ?? throw new IOException("L2TP/IPsec needs an IPv4 server address");
         ServerAddress = server;
         using (var t = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
@@ -677,7 +677,7 @@ public sealed class IpsecTransport
     /// <summary>Liveness probe: sends an IKE main-mode proposal to UDP 500 and returns the round-trip time in ms.</summary>
     public static int Probe(string host, int timeoutMs = 4000)
     {
-        var addr = IPAddress.TryParse(host, out var ip) ? ip : Dns.GetHostAddresses(host).FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork)
+        var addr = IPAddress.TryParse(host, out var ip) ? ip : HostResolver.Resolve(host, "l2tp").FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork)
             ?? throw new IOException("No IPv4 address");
         var t = new IpsecTransport(host, "probe", new Quiet(), timeoutMs);
         return t.ProbeOnce(addr, timeoutMs);

@@ -63,6 +63,7 @@ object Tester {
             try {
                 val info = c.connect()
                 val ms = System.currentTimeMillis() - t0
+                if (s.protocol == PROTO_WG && gen == generation) Store.setPing(s.id, ms.toInt())
                 if (speed && gen == generation) {
                     val kbps = try { measure(c, info, quiet) { gen != generation } } catch (e: Exception) {
                         if (gen == generation) {

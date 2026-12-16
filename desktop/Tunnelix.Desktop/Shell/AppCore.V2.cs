@@ -215,10 +215,24 @@ public sealed partial class AppCore
         // a subscription without a link is a group: links pasted while it is selected on Home go into it
         var group = V2.Subs.FirstOrDefault(x => x.Id == SubFilter && x.Url.Length == 0);
         var (added, dup, uns, bad) = V2.AddLinks(text, group?.Id ?? "");
+        // v2.3: wireguard:// links in the same text go to the WireGuard list
+        int wg = 0;
+        if (text.Contains("wireguard://", StringComparison.OrdinalIgnoreCase))
+        {
+            var wl = WgConfig.ParseMany(string.Join("\n", text.Split('\n').Select(l => l.Trim()).Where(l => l.StartsWith("wireguard://", StringComparison.OrdinalIgnoreCase))));
+            if (wl.Count > 0) wg = AddWgConfigs(wl, null, "V2Ray paste", quiet: true);
+            if (wg > 0 && added == 0 && dup == 0 && uns == 0 && bad == 0)
+            {
+                if (fromBox) Vm.V2PasteText = "";
+                Toast($"{wg} WireGuard config(s) added – they are on Home › WireGuard.");
+                return;
+            }
+        }
         var msg = added > 0 ? $"{added} server(s) added" + (group != null ? $" to {group.Name}" : "") : "No new servers";
         if (dup > 0) msg += $", {dup} duplicate(s) skipped";
         if (uns > 0) msg += $", {uns} unsupported (TUIC / Hysteria v1 / plain-text VLESS·Trojan…)";
         if (bad > 0) msg += $", {bad} invalid";
+        if (wg > 0) msg += $", {wg} WireGuard config(s) added to Home › WireGuard";
         if (fromBox)
         {
             if (added > 0 || dup > 0) Vm.V2PasteText = "";
@@ -322,6 +336,7 @@ public sealed partial class AppCore
             return;
         }
         var text = string.Join("\n", codes);
+        if (AddWgQr(text)) return;      // v2.3: wireguard:// links / WireGuard .conf QR codes go to the WireGuard list
         var (ok, _, _) = V2Link.ParseMany(text);
         if (ok.Count == 0 && !codes.Any(V2Link.LooksLikeLink)) { Toast("The QR code holds no V2Ray share link."); return; }
         AddV2Text(text, false);

@@ -117,7 +117,7 @@ public sealed class OpenVpnClient : IIpTunnel
         var plain = Cat(new[] { (byte)(P_HARD_RESET_CLIENT_V2 << 3) }, sid, new byte[5]);
         var pkt = wrap?.Wrap(plain) ?? plain;
         var addr = IPAddress.TryParse(host, out var ip) ? ip
-            : Dns.GetHostAddresses(host).OrderBy(a => a.AddressFamily == AddressFamily.InterNetwork ? 0 : 1).First();
+            : HostResolver.Resolve(host, "ovpn").OrderBy(a => a.AddressFamily == AddressFamily.InterNetwork ? 0 : 1).First();
         var sw = System.Diagnostics.Stopwatch.StartNew();
         int Check(byte[] r)
         {
@@ -557,7 +557,7 @@ public sealed class OpenVpnClient : IIpTunnel
         static IPAddress Resolve(string h)
         {
             if (IPAddress.TryParse(h, out var ip)) return ip;
-            var all = Dns.GetHostAddresses(h);
+            var all = HostResolver.Resolve(h, "ovpn");
             return all.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork) ?? all.First();
         }
 

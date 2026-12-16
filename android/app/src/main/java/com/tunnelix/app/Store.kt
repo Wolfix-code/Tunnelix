@@ -19,7 +19,9 @@ import java.util.concurrent.Executors
 const val PROTO_SSTP = "sstp"
 const val PROTO_L2TP = "l2tp"
 const val PROTO_OVPN = "ovpn"
-fun protoLabel(p: String) = when (p) { PROTO_L2TP -> "L2TP/IPsec"; PROTO_OVPN -> "OpenVPN"; "v2" -> "V2Ray"; else -> "SSTP" }
+/** v2.3: WireGuard (config text in files/servers/<id>.conf). */
+const val PROTO_WG = "wg"
+fun protoLabel(p: String) = when (p) { PROTO_L2TP -> "L2TP/IPsec"; PROTO_OVPN -> "OpenVPN"; PROTO_WG -> "WireGuard"; "v2" -> "V2Ray"; else -> "SSTP" }
 
 /** Result of the last connection attempt / test of a server. */
 enum class LastStatus { UNKNOWN, OK, FAILED }
@@ -54,7 +56,7 @@ data class ServerEntry(
     var dlKbps: Int = -1,
 ) {
     val address get() = if (host.contains(':')) "[$host]:$port" else "$host:$port"
-    val protocolLabel get() = when (protocol) { PROTO_L2TP -> "L2TP/IPsec"; PROTO_OVPN -> "OpenVPN" + (if (ovpnProto.isNotEmpty()) " " + ovpnProto.uppercase() else ""); else -> "SSTP" }
+    val protocolLabel get() = when (protocol) { PROTO_WG -> "WireGuard"; PROTO_L2TP -> "L2TP/IPsec"; PROTO_OVPN -> "OpenVPN" + (if (ovpnProto.isNotEmpty()) " " + ovpnProto.uppercase() else ""); else -> "SSTP" }
     /** Address as shown in lists (L2TP has no meaningful port). */
     val shownAddress get() = when (protocol) { PROTO_L2TP -> host; PROTO_OVPN -> "$address/${ovpnProto.uppercase().ifEmpty { "?" }}"; else -> address }
 
@@ -133,6 +135,13 @@ object Store {
     fun readProfile(id: String): String? = runCatching { profileFile(id).readText() }.getOrNull()
     fun writeProfile(id: String, text: String) { profileFile(id).writeText(text) }
 
+    // ---- v2.3: WireGuard config text (own file, deleted together with the entry)
+    fun wgFile(id: String) = File(dir, "$id.conf")
+    fun readWg(id: String): String? = runCatching { wgFile(id).readText() }.getOrNull()
+    fun writeWg(id: String, text: String) { wgFile(id).writeText(text) }
+    fun wgConfig(id: String): com.tunnelix.core.WgConfig? =
+        readWg(id)?.let { runCatching { com.tunnelix.core.WgConfig.parseConf(it) }.getOrNull() }
+
     /** Bytes used on disk by all saved configs. */
     fun storageBytes(): Long = dir.listFiles()?.sumOf { it.length() } ?: 0L
 
@@ -202,6 +211,12 @@ object Store {
         changed()
     }
 
+    /** v2.3: WireGuard – the handshake time of a test is shown as the ping. */
+    fun setPing(id: String, ms: Int) {
+        synchronized(this) { list.firstOrNull { it.id == id }?.pingMs = ms }
+        changed()
+    }
+
     /** v2.2: result of a download speed test (kbit/s, -2 = failed). */
     fun setSpeed(id: String, kbps: Int) {
         synchronized(this) { list.firstOrNull { it.id == id }?.dlKbps = kbps }
@@ -244,7 +259,7 @@ object Store {
             } catch (e: Exception) { VpnHub.w("Saving server $id failed: ${e.message}") }
         }
         // really delete removed configs (entry + profile) from the device
-        for (id in written.keys - ids) { File(dir, "$id.json").delete(); profileFile(id).delete() }
+        for (id in written.keys - ids) { File(dir, "$id.json").delete(); profileFile(id).delete(); wgFile(id).delete() }
         written.keys.retainAll(ids)
         sp.edit().putString("server_order", snap.joinToString(",") { it.first }).apply()
     }

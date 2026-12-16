@@ -25,7 +25,7 @@ public partial class MainWindow : Window
         DevLink.PointerExited += (_, _) => DevLink.TextDecorations = null;
         DevLink.PointerPressed += (_, e) => { e.Handled = true; Updater.OpenUrl(Updater.AuthorUrl); };
         A.Host = this;
-        pages = new Control[] { HomePage, DiscoverPage, SettingsPage, StatusPage };
+        pages = new Control[] { HomePage, DiscoverPage, SettingsPage, StatusPage, ScannerHost };
         nav = Nav.Children.OfType<NavItem>().ToArray();
         foreach (var n in nav) n.SharedIndicator = true;
         navSlide = new Tween(0, OnNavSlide);
@@ -53,7 +53,7 @@ public partial class MainWindow : Window
         else toastFade.To(1, 160, A.EaseOutCubic);
     }
 
-    /// <summary>The visible page index (0 Home, 1 Discover, 2 Settings, 3 Status).</summary>
+    /// <summary>The visible page index (0 Home, 1 Discover, 2 Settings, 3 Status, 4 IP scanner).</summary>
     public int CurrentPage => page;
 
     void Attach(MainViewModel? m)
