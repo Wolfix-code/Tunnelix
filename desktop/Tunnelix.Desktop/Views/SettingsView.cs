@@ -401,7 +401,7 @@ public sealed class SettingsView : UserControl
         cDoh = new ChoiceBox("Off – only the system DNS", "Auto – when the system DNS fails or looks filtered", "Always – encrypted DNS first")
         { SelectedIndex = (int)S.DohMode, HorizontalAlignment = HorizontalAlignment.Stretch };
         tDohSstp = T(S.DohSstp); tDohL2tp = T(S.DohL2tp); tDohOvpn = T(S.DohOvpn); tDohV2 = T(S.DohV2); tDohWg = T(S.DohWg);
-        iDohServers = I(S.DohServers, "https://1.1.1.1/dns-query\ntls://9.9.9.9").Multiline(4);
+        iDohServers = I(S.DohServers, "https://1.1.1.1/dns-query\ntls://9.9.9.9").Multiline(7);   // the seven defaults fit without scrolling
         iDohServers.FontFamily = new FontFamily("Cascadia Mono, Consolas, DejaVu Sans Mono, monospace");
         var result = UiKit.Info("");
         result.TextWrapping = TextWrapping.Wrap;
@@ -417,7 +417,7 @@ public sealed class SettingsView : UserControl
             try
             {
                 var res = await Task.WhenAll(list.Select(s => DohResolver.TestServerAsync(s)));
-                result.Text = string.Join("\n", list.Select((s, i) => (res[i].ok ? "✓ " : "✗ ") + s + " – " + (res[i].ok ? $"{res[i].ms} ms · {res[i].info}" : res[i].info)));
+                result.Text = string.Join("\n", list.Select((s, i) => (res[i].ok ? "✓ " : "✗ ") + (DohResolver.ProviderName(s) is { Length: > 0 } pn ? pn + " · " : "") + s + " – " + (res[i].ok ? $"{res[i].ms} ms · {res[i].info}" : res[i].info)));
                 int ok = res.Count(r => r.ok);
                 core.Log.I($"DoH test: {ok} of {list.Count} server(s) answered");
             }
@@ -428,7 +428,9 @@ public sealed class SettingsView : UserControl
         foreach (var (name, t) in new[] { ("SSTP", tDohSstp), ("L2TP", tDohL2tp), ("OpenVPN", tDohOvpn), ("V2Ray", tDohV2), ("WireGuard", tDohWg) })
             protos.Children.Add(UiKit.Labeled(name, t));
         var protoRow = new FieldRow("Use for", protos);
-        var serversRow = new FieldRow("Servers (https://IP/dns-query or tls://IP, one per line – tried in order, the first two at once)", iDohServers);
+        protos.Height = double.NaN;   // FieldRow fixes fields at 40 px – the switches wrap to two lines on narrow windows
+        var serversRow = new FieldRow("Servers – https://IP/dns-query or tls://IP, one per line", iDohServers);
+        ToolTip.SetTip(serversRow.Caption, "Tried in order, the first two at once");
         var bar = UiKit.Bar(result, test, reset);
         void DohUi() { protoRow.IsEnabled = serversRow.IsEnabled = cDoh.SelectedIndex != (int)DohMode.Off; }
         DohUi();

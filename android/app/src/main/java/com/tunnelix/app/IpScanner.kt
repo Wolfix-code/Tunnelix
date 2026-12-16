@@ -562,6 +562,26 @@ object IpScanner {
             while (!pool.awaitTermination(250, TimeUnit.MILLISECONDS)) if (cancelled) { pool.shutdownNow(); throw InterruptedException() }
         } finally { pool.shutdownNow() }
         VpnHub.i("Scanner (WireGuard): ${alive.get()} endpoint(s) answered")
+        // v2.3.1: data check – many networks pass the handshake but drop the data that follows
+        val cand = synchronized(results) { results.filter { it.tlsMs >= 0 }.sortedWith(compareBy({ it.tlsMs }, { it.loss })).take(s.realDelayTop.coerceIn(1, 1000)) }
+        if (cand.isEmpty()) return
+        stageOf("Data check", cand.size)
+        val dp = Executors.newFixedThreadPool((par / 8).coerceIn(2, 6)) { r -> Thread(r, "scan-wg-data").apply { isDaemon = true } }
+        try {
+            for (r in cand) dp.execute {
+                try {
+                    if (!cancelled) {
+                        val d = try { com.tunnelix.core.WireGuardClient.test(wg, InetSocketAddress(InetAddress.getByName(r.ip), r.port), maxOf(4000, timeout * 2)).second } catch (_: Exception) { -2 }
+                        r.delayMs = if (d == -1) -1 else if (d > 0) d else -2
+                    }
+                } catch (_: Exception) {
+                } finally { done.incrementAndGet(); changed() }
+            }
+            dp.shutdown()
+            while (!dp.awaitTermination(250, TimeUnit.MILLISECONDS)) if (cancelled) { dp.shutdownNow(); throw InterruptedException() }
+        } finally { dp.shutdownNow() }
+        val pass = cand.count { it.delayMs > 0 }
+        VpnHub.i("Scanner (WireGuard): $pass of ${cand.size} endpoint(s) pass data through the tunnel" + if (pass == 0) " – this network drops WireGuard data to these endpoints" else "")
     }
 
     /** v2.3: a WireGuard server for a scan result – same keys, the found endpoint, "Name @ ip:port". */

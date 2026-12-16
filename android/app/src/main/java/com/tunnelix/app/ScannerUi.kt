@@ -251,7 +251,9 @@ class ScannerPage(private val a: MainActivity, private val prefs: Prefs) {
 
     private fun buildSortChips() {
         sortRow.removeAllViews()
-        for ((label, col) in SORTS) {
+        for ((label0, col) in SORTS) {
+            if (wgMode && col == 2) continue            // WireGuard: no TCP stage
+            val label = if (wgMode && col == 5) "Data" else label0
             val sel = S.sortColumn == col
             val t = Ui.text(ctx, label + if (sel) (if (S.sortDesc) "  ↓" else "  ↑") else "", 12.5f, if (sel) Color.WHITE else p.text, bold = true).apply {
                 background = if (sel) Ui.gradient(p.accent, p.accent2, 12f, android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT) else Ui.ripple(Ui.round(p.surface2, 12f), 12f)
@@ -632,6 +634,7 @@ class ScannerPage(private val a: MainActivity, private val prefs: Prefs) {
 
     private fun applyMode() {
         if (!built && !::wgBox.isInitialized) return
+        if (::sortRow.isInitialized) buildSortChips()
         for (i in 0 until modeRow.childCount) {
             val sel = (i == 1) == wgMode
             (modeRow.getChildAt(i) as TextView).apply {
@@ -639,7 +642,7 @@ class ScannerPage(private val a: MainActivity, private val prefs: Prefs) {
                 setTextColor(if (sel) Color.WHITE else p.text)
             }
         }
-        subtitle.text = if (wgMode) "Cloudflare WARP / WireGuard endpoints that answer a real handshake on your network"
+        subtitle.text = if (wgMode) "WARP / WireGuard endpoints that answer a real handshake and pass data on your network"
             else "Working IPs in CDN or any ranges – TCP, TLS / HTTP, real delay, speed"
         wgBox.visibility = if (wgMode) View.VISIBLE else View.GONE
         cdnViews.forEach { it.visibility = if (wgMode) View.GONE else View.VISIBLE }
@@ -696,7 +699,10 @@ class ScannerPage(private val a: MainActivity, private val prefs: Prefs) {
             val left = row.getChildAt(0) as LinearLayout
             (left.getChildAt(0) as TextView).text = r.endpoint
             val parts = ArrayList<String>()
-            if (r.probe == "WireGuard") parts += "WireGuard handshake ${ms(r.tlsMs)}" else parts += "TCP ${ms(r.tcpMs)}"
+            if (r.probe == "WireGuard") {
+                parts += "handshake ${ms(r.tlsMs)}"
+                if (r.delayMs > 0) parts += "data ✓" else if (r.delayMs == -2) parts += "no data – handshake only"
+            } else parts += "TCP ${ms(r.tcpMs)}"
             if (r.probe != "TCP" && r.probe != "WireGuard") parts += (if (r.probe.startsWith("HTTP")) r.probe else "TLS") + " " + ms(r.tlsMs)
             if (r.loss > 0) parts += "loss ${r.loss}%"
             if (r.kbps > 0) parts += SpeedTest.format(r.kbps)

@@ -22,6 +22,7 @@ object Tunnels {
                 val wg = Store.wgConfig(s.id) ?: throw IOException("The WireGuard config of this server is missing – import it again")
                 com.tunnelix.core.WireGuardClient(wg, log, protector).apply {
                     resolver = { h -> DohResolver.resolveOne(h, "wg") }
+                    if (cfg.customDnsEnabled) customDns = cfg.dnsServers.mapNotNull { d -> com.tunnelix.core.WgConfig.literal(d.trim()) }
                     if (timeoutMs != null) connectTimeoutMs = timeoutMs
                 }
             }

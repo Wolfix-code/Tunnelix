@@ -147,6 +147,8 @@ public sealed class WgConfig
         }
         var body = text;
         if (!LinkRx.IsMatch(body) && TryBase64(body.Trim()) is { } dec && LinkRx.IsMatch(dec)) body = dec;   // base64 subscription
+        // two links glued together (“…#Name1wireguard://…”, e.g. lists joined without a newline)
+        body = Regex.Replace(body, @"(?<=\S)(?=(?:wireguard|wg)://)", "\n", RegexOptions.IgnoreCase);
         foreach (Match m in LinkRx.Matches(body))
         {
             try { list.Add(ParseLink(m.Value)); } catch (Exception e) { errors?.Add(e.Message); }

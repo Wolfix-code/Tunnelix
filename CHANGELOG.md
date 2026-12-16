@@ -1,5 +1,34 @@
 # Changelog
 
+## 2.3.1
+
+### Fixed
+- **WireGuard: connected but no internet.** Configs without a `DNS =` line (most shared `wireguard://` links,
+  e.g. the public lists in Discover) left the tunnel without a DNS server, so websites did not load. Such configs
+  now use Cloudflare DNS (1.1.1.1 / 1.0.0.1), and the *Custom DNS* setting now also applies to WireGuard.
+- **WireGuard data check.** After the handshake Tunnelix sends a DNS query and a ping through the tunnel. When
+  nothing comes back it retries once with a new handshake and then reports that the network drops WireGuard data
+  to this endpoint, instead of showing *Connected* with no traffic. Tests, the Discover list test and the
+  WARP generator use the same check (*works · 120 ms*, or *handshake only – no data*).
+- **Quad9** is now reached over DNS-over-TLS (`tls://9.9.9.9`) on the desktop as well, like on Android. Existing
+  server lists get the entry once.
+- Two `wireguard://` links stuck together without a line break are now read as two configs.
+- Desktop: on smaller windows the IP scanner's results table slid over the options; the page now grows
+  and scrolls instead.
+- Desktop: dialogs taller than the screen (the WireGuard editor) now scroll, with Save / Cancel always visible.
+- Desktop: the encrypted-DNS switches no longer overlap the server list on narrow windows; the server list
+  shows all seven default entries.
+
+### Changed
+- **IP scanner – WireGuard mode**: endpoints that answer the handshake also get the data check; the *Data*
+  column shows the round trip or ✗ (handshake only). *Only working* hides endpoints without data, and the
+  speed test takes endpoints that pass data first.
+- Discover → WireGuard: the action bar is hidden until lists are fetched; tested configs are sorted
+  working → handshake only → untested.
+- DoH test results show the provider (Cloudflare, Google, Quad9, OpenDNS, AdGuard).
+- Desktop: scanner texts and tooltips match the mode (WireGuard / CDN); the WireGuard editor shows that an empty
+  DNS field means 1.1.1.1.
+
 ## 2.3.0
 
 ### New

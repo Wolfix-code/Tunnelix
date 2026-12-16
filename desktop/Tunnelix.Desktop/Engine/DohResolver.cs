@@ -33,12 +33,41 @@ public static class DohResolver
     {
         "https://1.1.1.1/dns-query",
         "https://8.8.8.8/dns-query",
-        "https://9.9.9.9/dns-query",           // Quad9 (DoH over HTTP/2; tls://9.9.9.9 also works)
+        "tls://9.9.9.9",                       // Quad9: DNS over TLS (port 853) – same as Android; its DoH needs HTTP/2
         "https://208.67.222.222/dns-query",
         "https://94.140.14.14/dns-query",
         "https://1.0.0.1/dns-query",
         "https://8.8.4.4/dns-query",
     };
+
+    /// <summary>v2.3.1: the provider behind a well-known server address (for the test results), "" when unknown.</summary>
+    public static string ProviderName(string server)
+    {
+        var h = HostOf(server);
+        return h switch
+        {
+            "1.1.1.1" or "1.0.0.1" or "2606:4700:4700::1111" or "2606:4700:4700::1001" or "cloudflare-dns.com" or "one.one.one.one" => "Cloudflare",
+            "8.8.8.8" or "8.8.4.4" or "2001:4860:4860::8888" or "2001:4860:4860::8844" or "dns.google" => "Google",
+            "9.9.9.9" or "149.112.112.112" or "9.9.9.10" or "9.9.9.11" or "2620:fe::fe" or "2620:fe::9" or "dns.quad9.net" => "Quad9",
+            "208.67.222.222" or "208.67.220.220" or "doh.opendns.com" => "OpenDNS",
+            "94.140.14.14" or "94.140.15.15" or "dns.adguard-dns.com" => "AdGuard",
+            _ => "",
+        };
+    }
+
+    /// <summary>
+    /// v2.3.1 (once): Quad9 via DNS over TLS like on Android – the 2.3.0 desktop default was its DoH address, and lists
+    /// without any Quad9 entry get it back after Google.
+    /// </summary>
+    public static string MigrateQuad9(string list)
+    {
+        var lines = list.Split(new[] { '\n', '\r', ',', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).ToList();
+        if (lines.Count == 0) return string.Join("\n", Defaults);
+        for (int i = 0; i < lines.Count; i++)
+            if (lines[i].TrimEnd('/').Equals("https://9.9.9.9/dns-query", StringComparison.OrdinalIgnoreCase)) lines[i] = "tls://9.9.9.9";
+        if (!lines.Any(l => ProviderName(l) == "Quad9")) lines.Insert(Math.Min(2, lines.Count), "tls://9.9.9.9");
+        return string.Join("\n", lines.Distinct(StringComparer.OrdinalIgnoreCase));
+    }
 
     // ------------------------------------------------------------------ configuration (set from AppSettings)
 

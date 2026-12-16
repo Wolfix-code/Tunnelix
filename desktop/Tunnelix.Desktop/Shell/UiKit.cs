@@ -72,7 +72,9 @@ public static class UiKit
         foreach (var r in right) { DockPanel.SetDock(r, Dock.Right); r.VerticalAlignment = VerticalAlignment.Top; r.Margin = new Thickness(10, 8, 0, 0); dock.Children.Add(r); }
         var sp = new StackPanel();
         sp.Children.Add(new TextBlock { Text = title, FontSize = 26.667, FontWeight = FontWeight.Bold, Height = 40, TextTrimming = TextTrimming.CharacterEllipsis });
-        sp.Children.Add(new TextBlock { Text = sub, FontSize = 13, Height = 22, TextTrimming = TextTrimming.CharacterEllipsis }.Res(TextBlock.ForegroundProperty, "B.Dim"));
+        var subText = new TextBlock { Text = sub, FontSize = 13, Height = 22, TextTrimming = TextTrimming.CharacterEllipsis }.Res(TextBlock.ForegroundProperty, "B.Dim");
+        ToolTip.SetTip(subText, sub);   // narrow windows cut the line
+        sp.Children.Add(subText);
         dock.Children.Add(sp);
         return dock;
     }

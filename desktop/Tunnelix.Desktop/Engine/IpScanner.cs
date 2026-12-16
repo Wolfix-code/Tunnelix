@@ -527,7 +527,7 @@ public sealed class IpScanner
             int hs = list.Count(r => r.Handshake), rd = list.Count(r => r.DelayMs > 0);
             if (Summary.Length == 0 || !Summary.StartsWith("Stopped"))
                 Summary = (my.IsCancellationRequested ? "Stopped · " : "") + (wg != null ? $"{hs} answered the WireGuard handshake" : $"{list.Count} answered TCP · {hs} passed the handshake") +
-                          (template != null && s.RealDelay ? $" · {rd} with real delay" : "") + $" · {Fmt.Duration(sw.Elapsed)}";
+                          (template != null && s.RealDelay ? $" · {rd} with real delay" : "") + (wg != null && s.RealDelay ? $" · {rd} pass data" : "") + $" · {Fmt.Duration(sw.Elapsed)}";
             Finished = DateTime.Now;
             Log.I("Scanner finished: " + Summary);
             new ScanSnapshot { Finished = DateTime.Now, Summary = Summary, TemplateId = template?.Id ?? "", Results = list }.Save();
@@ -676,7 +676,6 @@ public sealed class IpScanner
         Log.I($"Scanner: real delay {okCount}/{cand.Count} working with {tpl.Name}");
     }
 
-    /// <summary>TCP connect (+ retries for the loss value) and the TLS / HTTP probe. Null when the address doesn't answer.</summary>
     /// <summary>v2.3: WireGuard mode – a real handshake to every IP:port (UDP), then the optional download test through the tunnel.</summary>
     async Task WireGuardStages(WgConfig wg, List<(IPAddress a, int p)> jobs, ScanSettings s, CancellationToken ct)
     {
@@ -715,8 +714,34 @@ public sealed class IpScanner
         }
         ct.ThrowIfCancellationRequested();
         Log.I($"Scanner: {alive} endpoint(s) answered the WireGuard handshake");
+        // v2.3.1: the data check – many networks pass the handshake but drop the data that follows
+        if (s.RealDelay)
+        {
+            var cand = Snapshot().Where(r => r.TlsMs >= 0).OrderBy(r => r.TlsMs).ThenBy(r => r.Loss).Take(Math.Clamp(s.RealDelayTop, 1, 2000)).ToList();
+            if (cand.Count > 0)
+            {
+                SetStage("Data check", cand.Count);
+                using var sem = new SemaphoreSlim(Math.Clamp(par / 8, 2, 8));
+                var tasks = cand.Select(async r =>
+                {
+                    await sem.WaitAsync(ct).ConfigureAwait(false);
+                    try
+                    {
+                        var (_, d) = await WireGuardClient.TestAsync(wg, new IPEndPoint(IPAddress.Parse(r.Ip), r.Port), Math.Max(4000, timeout * 2), ct).ConfigureAwait(false);
+                        r.DelayMs = d == -1 ? -1 : d > 0 ? d : -2;
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+                    catch { r.DelayMs = -2; }
+                    finally { sem.Release(); Interlocked.Increment(ref done); Interlocked.Increment(ref version); }
+                }).ToList();
+                try { await Task.WhenAll(tasks).ConfigureAwait(false); } catch (OperationCanceledException) { }
+                ct.ThrowIfCancellationRequested();
+                int pass = cand.Count(r => r.DelayMs > 0);
+                Log.I($"Scanner: {pass} of {cand.Count} endpoint(s) pass data through the tunnel" + (pass == 0 ? " – this network drops WireGuard data to these endpoints" : ""));
+            }
+        }
         if (!s.Speed) return;
-        var fast = Snapshot().OrderBy(r => r.TlsMs).ThenBy(r => r.Loss).Take(Math.Clamp(s.SpeedTop, 1, 50)).ToList();
+        var fast = Snapshot().Where(r => r.DelayMs != -2).OrderBy(r => r.DelayMs > 0 ? 0 : 1).ThenBy(r => r.TlsMs).ThenBy(r => r.Loss).Take(Math.Clamp(s.SpeedTop, 1, 50)).ToList();
         if (fast.Count == 0) return;
         SetStage("Speed", fast.Count);
         foreach (var r in fast)
@@ -742,6 +767,7 @@ public sealed class IpScanner
 
     sealed class Quiet : IVpnLogger { public void Log(char level, string msg) { } }
 
+    /// <summary>TCP connect (+ retries for the loss value) and the TLS / HTTP probe. Null when the address doesn't answer.</summary>
     static async Task<ScanResult?> ProbeAsync(IPAddress ip, int port, ScanSettings s, int timeout, int retries, CancellationToken ct)
     {
         int attempts = 1 + retries, lost = 0, best = int.MaxValue;

@@ -285,6 +285,19 @@ class WireGuardClient(
     var resolver: ((String) -> InetAddress)? = null
     /** Used instead of the configured endpoint (scanner / chosen WARP endpoint). */
     var endpointOverride: InetSocketAddress? = null
+    /** The app's "Custom DNS" setting: used instead of the config's DNS when set. */
+    var customDns: List<InetAddress>? = null
+    /**
+     * v2.3.1: after the handshake a DNS query + ping go through the tunnel to the DNS server. Some networks let the
+     * handshake through but drop WireGuard data – without this check the app would show "Connected" with no internet.
+     */
+    var dataCheck = true
+    /** false: a failed data check is only reported in [dataRttMs] (tests); true: connect() throws. */
+    var requireData = true
+    /** Handshake time of the connection (ms). */
+    @Volatile var handshakeMs = -1; private set
+    /** Round trip of the data check (ms); -1 not checked (split-tunnel config), -2 no answer. */
+    @Volatile var dataRttMs = -1; private set
 
     private val hs: WgHandshaker
     private val mtu: Int
@@ -345,13 +358,20 @@ class WireGuardClient(
         }
         established = true
         val ms = nowMs() - t0
+        handshakeMs = maxOf(1, ms.toInt())
         Thread(::timerLoop, "wg-timer").apply { isDaemon = true }.start()
-        log.i("WireGuard: connected in $ms ms (ChaCha20-Poly1305, ${WgAead.implementation})")
+        log.i("WireGuard: handshake OK in $ms ms (ChaCha20-Poly1305, ${WgAead.implementation})")
+        val dns = effectiveDns()
+        try { if (dataCheck) checkData(dns) } catch (e: Exception) {
+            established = false   // connect() fails – no onClosed for a session that never started
+            shutdown("data check failed", true, quiet = true)
+            throw e
+        }
         return NegotiatedInfo(
             localIPv4 = addr<Inet4Address>(),
             remoteIPv4 = null,
             localIPv6 = addr<Inet6Address>(),
-            dnsServers = cfg.dns.mapNotNull { WgConfig.literal(it) },
+            dnsServers = dns,
             mtu = mtu,
             serverAddress = ep.address,
             sni = null,
@@ -363,6 +383,78 @@ class WireGuardClient(
 
     private inline fun <reified T : InetAddress> addr(): T? =
         cfg.addresses.firstNotNullOfOrNull { WgConfig.cidr(it)?.first as? T }
+
+    /** Custom DNS (app setting) → the config's DNS → Cloudflare (many shared WARP links have no DNS line). */
+    private fun effectiveDns(): List<InetAddress> {
+        customDns?.takeIf { it.isNotEmpty() }?.let { return it.toList() }
+        val l = cfg.dns.mapNotNull { WgConfig.literal(it) }
+        if (l.isNotEmpty()) return l
+        log.i("WireGuard: the config has no DNS – using 1.1.1.1 / 1.0.0.1")
+        val fb = FALLBACK_DNS.map { InetAddress.getByName(it) }.toMutableList()
+        if (addr<Inet6Address>() != null) fb += InetAddress.getByName("2606:4700:4700::1111")
+        return fb
+    }
+
+    // ------------------------------------------------------------------ data check
+
+    private val checkReply = java.util.concurrent.atomic.AtomicReference(CountDownLatch(0))
+    @Volatile private var checkSentAt = 0L
+    @Volatile private var checkUntil = 0L
+
+    /** True when the config sends [a] through the tunnel (AllowedIPs). */
+    private fun routed(a: InetAddress): Boolean {
+        val ab = a.address
+        for (r in cfg.allowedIps.ifEmpty { listOf("0.0.0.0/0") }) {
+            val (net, bits) = WgConfig.cidr(r) ?: continue
+            val nb = net.address
+            if (nb.size != ab.size) continue
+            var ok = true
+            var i = 0
+            while (i < nb.size && ok) {
+                val take = (bits - i * 8).coerceIn(0, 8)
+                if (take == 0) break
+                val mask = (0xFF shl (8 - take)) and 0xFF
+                ok = (nb[i].toInt() and mask) == (ab[i].toInt() and mask)
+                i++
+            }
+            if (ok) return true
+        }
+        return false
+    }
+
+    private fun checkData(dns: List<InetAddress>) {
+        val src = addr<Inet4Address>()
+        val fb = InetAddress.getByName(FALLBACK_DNS[0])
+        val dst = dns.firstOrNull { it is Inet4Address && routed(it) } ?: fb.takeIf { routed(it) }
+        if (src == null || dst == null) { log.d("WireGuard: data check skipped (no IPv4 DNS inside the tunnel)"); return }
+        for (round in 0 until 2) {
+            if (round == 1) {
+                // a fresh session (with new noise) before giving up – the first one may have been flagged
+                log.w("WireGuard: no data came back – trying a new handshake")
+                handshakeStarted.set(0)
+                val old = current
+                triggerHandshake()
+                val until = nowMs() + 6000
+                while (current === old && nowMs() < until && !isClosed) Thread.sleep(50)
+            }
+            val latch = CountDownLatch(1)
+            checkReply.set(latch)
+            checkUntil = nowMs() + 15000
+            for (i in 0 until 3) {
+                if (isClosed) break
+                checkSentAt = System.nanoTime()
+                for (p in checkPackets(src, dst, round * 3 + i)) sendIpPacket(p, 0, p.size)
+                if (latch.await(1300, TimeUnit.MILLISECONDS)) break
+            }
+            if (latch.count == 0L) { log.i("WireGuard: data OK – ${dst.hostAddress} answered through the tunnel in $dataRttMs ms"); return }
+        }
+        dataRttMs = -2
+        if (isClosed) throw IOException("WireGuard: the connection was closed")
+        val msg = "WireGuard: handshake OK, but no data comes back through the tunnel – this network (or the server) drops WireGuard data to this endpoint. " +
+            "Try another endpoint / port (IP scanner › WireGuard), other noise settings, or another config."
+        if (requireData) throw IOException(msg)
+        log.w(msg)
+    }
 
     override fun disconnect() = shutdown("Disconnected by user", false)
     fun abort(reason: String) = shutdown(reason, true)
@@ -486,6 +578,11 @@ class WireGuardClient(
             else -> return
         }
         if (len > plen || len < 20) return
+        if (ver == 4 && nowMs() < checkUntil && isCheckReply(plain, len)) {
+            val l = checkReply.get()
+            if (l.count > 0) { dataRttMs = maxOf(1, ((System.nanoTime() - checkSentAt) / 1_000_000).toInt()); l.countDown() }
+            return   // late answers of the check are dropped, not given to the system
+        }
         rxBytes.addAndGet(len.toLong())
         val out = plain.copyOf(len)
         try { packetSink?.invoke(out, 0, len) } catch (e: Exception) { log.w("Tunnel write error: ${e.message}") }
@@ -526,6 +623,65 @@ class WireGuardClient(
         private const val REKEY_ATTEMPT_MS = 90_000L
         private const val REKEY_TIMEOUT_MS = 5_000L
         private const val KEEPALIVE_MS = 10_000L
+
+        /** Cloudflare DNS – used when a config has no DNS line. */
+        val FALLBACK_DNS = listOf("1.1.1.1", "1.0.0.1")
+
+        /** The answer to a check packet: echo reply with id 0x7a7a, or the DNS answer to port 40000–40005 with id 0x4n7a. */
+        private fun isCheckReply(p: ByteArray, len: Int): Boolean {
+            val ihl = (p[0].toInt() and 15) * 4
+            if (len < ihl + 8) return false
+            val proto = p[9].toInt() and 0xff
+            if (proto == 1) return p[ihl].toInt() == 0 && (p[ihl + 4].toInt() and 0xff) == 0x7a && (p[ihl + 5].toInt() and 0xff) == 0x7a
+            if (proto != 17 || len < ihl + 12) return false
+            val sp = be16(p, ihl); val dp = be16(p, ihl + 2)
+            return sp == 53 && dp in 40000..40005 && (p[ihl + 8].toInt() and 0xF8) == 0x40 && (p[ihl + 9].toInt() and 0xff) == 0x7a
+        }
+
+        /** A DNS query (A cloudflare.com) and a ping from the tunnel address to [dst]. */
+        private fun checkPackets(src: InetAddress, dst: InetAddress, seq: Int): List<ByteArray> {
+            val q = java.io.ByteArrayOutputStream()
+            q.write(byteArrayOf((0x40 + seq).toByte(), 0x7a, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+            for (l in listOf("cloudflare", "com")) { q.write(l.length); q.write(l.toByteArray(Charsets.US_ASCII)) }
+            q.write(byteArrayOf(0, 0, 1, 0, 1))
+            val name = q.toByteArray()
+            val udp = ByteArray(8 + name.size)
+            put16(udp, 0, 40000 + seq); put16(udp, 2, 53); put16(udp, 4, udp.size)   // UDP checksum 0 = none (allowed on IPv4)
+            System.arraycopy(name, 0, udp, 8, name.size)
+            val icmp = ByteArray(16); icmp[0] = 8; icmp[4] = 0x7a; icmp[5] = 0x7a; put16(icmp, 6, seq)
+            put16(icmp, 2, checksum(icmp, 0, icmp.size))
+            return listOf(ip4(src, dst, 17, udp, seq), ip4(src, dst, 1, icmp, seq))
+        }
+
+        private fun put16(b: ByteArray, o: Int, v: Int) { b[o] = (v ushr 8).toByte(); b[o + 1] = v.toByte() }
+
+        private fun ip4(src: InetAddress, dst: InetAddress, proto: Int, payload: ByteArray, id: Int): ByteArray {
+            val p = ByteArray(20 + payload.size)
+            p[0] = 0x45; put16(p, 2, p.size); put16(p, 4, 0x7a00 + id); p[8] = 64; p[9] = proto.toByte()
+            System.arraycopy(src.address, 0, p, 12, 4); System.arraycopy(dst.address, 0, p, 16, 4)
+            put16(p, 10, checksum(p, 0, 20))
+            System.arraycopy(payload, 0, p, 20, payload.size)
+            return p
+        }
+
+        private fun checksum(b: ByteArray, off: Int, len: Int): Int {
+            var s = 0L
+            var i = 0
+            while (i + 1 < len) { s += ((b[off + i].toInt() and 0xff) shl 8 or (b[off + i + 1].toInt() and 0xff)).toLong(); i += 2 }
+            if (len and 1 == 1) s += ((b[off + len - 1].toInt() and 0xff) shl 8).toLong()
+            while (s shr 16 != 0L) s = (s and 0xFFFF) + (s shr 16)
+            return (s.inv() and 0xFFFF).toInt()
+        }
+
+        /**
+         * v2.3.1: the full test for lists and the scanner – handshake plus the data check. Returns (handshake ms,
+         * data ms or -2 / -1 when the config is split-tunnel). Blocking; throws when the handshake fails.
+         */
+        fun test(cfg: WgConfig, ep: InetSocketAddress?, timeoutMs: Int, protector: SocketProtector = SocketProtector.NONE): Pair<Int, Int> {
+            val c = WireGuardClient(cfg, object : VpnLogger { override fun log(level: Char, msg: String) {} }, protector)
+            c.endpointOverride = ep; c.connectTimeoutMs = timeoutMs; c.requireData = false
+            try { c.connect(); return c.handshakeMs to c.dataRttMs } finally { c.disconnect() }
+        }
 
         private fun show(ep: InetSocketAddress) = WgConfig.joinEndpoint(ep.address?.hostAddress ?: ep.hostString, ep.port)
 

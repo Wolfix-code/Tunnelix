@@ -1958,7 +1958,7 @@ class MainActivity : Activity(), VpnHub.Listener {
                 val pool = java.util.concurrent.Executors.newFixedThreadPool(minOf(6, list.size))
                 list.forEachIndexed { i, srv -> pool.execute {
                     val (ok, ms, msg) = runCatching { DohResolver.testServer(srv) }.getOrElse { Triple(false, 0, it.message ?: "error") }
-                    lines += i to (if (ok) "✓ $ms ms  " else "✗ ") + srv + if (ok) "" else " – $msg"
+                    lines += i to (if (ok) "✓ $ms ms  " else "✗ ") + DohResolver.providerName(srv).let { if (it.isEmpty()) "" else "$it · " } + srv + if (ok) "" else " – $msg"
                 } }
                 pool.shutdown(); pool.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS)
                 val text = lines.sortedBy { it.first }.joinToString("\n") { it.second }

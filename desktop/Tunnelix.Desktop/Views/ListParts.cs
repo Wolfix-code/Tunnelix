@@ -258,3 +258,22 @@ public sealed class PageScroller : ScrollViewer
         syncing = false;
     }
 }
+
+/// <summary>
+/// v2.3.1: measures its child at its natural height (no height limit) and reports it through <see cref="Measured"/> –
+/// pages use it to grow their PageScroller minimum so docked content below never slides over it.
+/// </summary>
+public sealed class NaturalHeight : Decorator
+{
+    public Action<double>? Measured;
+    double last = -1;
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        if (Child == null) return default;
+        Child.Measure(new Size(availableSize.Width, double.PositiveInfinity));
+        var d = Child.DesiredSize;
+        if (Math.Abs(d.Height - last) > 0.5) { last = d.Height; Measured?.Invoke(d.Height); }
+        return d;
+    }
+}

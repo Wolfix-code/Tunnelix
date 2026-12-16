@@ -167,6 +167,8 @@ class WgConfig {
         private val NAME_RX = Regex("""^\s*#\s*Name\s*=""", RegexOption.IGNORE_CASE)
 
         /** Every config in [text]: wireguard:// links, or one or more [Interface] blocks (.conf). */
+        private val GLUED_RX = Regex("(?<=\\S)(?=(?:wireguard|wg)://)", RegexOption.IGNORE_CASE)
+
         fun parseMany(textIn: String?, errors: MutableList<String>? = null): List<WgConfig> {
             val list = mutableListOf<WgConfig>()
             val text = textIn ?: ""
@@ -182,6 +184,8 @@ class WgConfig {
             }
             var body = text
             if (!LINK_RX.containsMatchIn(body)) tryBase64(body.trim())?.let { if (LINK_RX.containsMatchIn(it)) body = it }   // base64 subscription
+            // two links glued together ("…#Name1wireguard://…", e.g. lists joined without a newline)
+            body = GLUED_RX.replace(body, "\n")
             for (m in LINK_RX.findAll(body)) {
                 try { list += parseLink(m.value) } catch (e: Exception) { errors?.add(e.message ?: e.toString()) }
             }

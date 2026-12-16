@@ -192,7 +192,9 @@ public sealed partial class AppCore
     readonly RangeCollection<ListItem> wgItems = new();
     readonly List<WgConfig> wgFetched = new();
     readonly HashSet<string> wgChecked = new();
-    readonly Dictionary<string, int> wgProbe = new();      // DedupKey → ms, -3 testing, -2 no reply
+    readonly Dictionary<string, int> wgProbe = new();      // DedupKey → handshake ms, -3 testing, -2 no reply
+    readonly Dictionary<string, int> wgData = new();       // DedupKey → data check ms, -2 no data, -1 not checked
+    Control wgBottom = null!;
     CardListHost wgList = null!;
     TextBlock wgLabel = null!, wgListHint = null!, wgWarpInfo = null!;
     FlatButton wgFetchBtn = null!, wgGenBtn = null!, wgTestBtn = null!, wgAddBtn = null!;
@@ -249,12 +251,12 @@ public sealed partial class AppCore
         wgList.RowDoubleClicked += li => { if (li.Source is WgConfig c) AddWgConfigs(new[] { c.Clone() }, null, "Discover"); FillWgList(); };
 
         wgLabel = UiKit.Info("").Min(140);
-        var clear = UiKit.Button("Clear list", G.Clear, ButtonKind.Ghost, () => { wgTestCts?.Cancel(); wgFetched.Clear(); wgChecked.Clear(); wgProbe.Clear(); FillWgList(); },
+        var clear = UiKit.Button("Clear list", G.Clear, ButtonKind.Ghost, () => { wgTestCts?.Cancel(); wgFetched.Clear(); wgChecked.Clear(); wgProbe.Clear(); wgData.Clear(); FillWgList(); },
             "Empty the fetched list – press Fetch lists to load a fresh one").Right();
         var selAll = UiKit.Button("Select all", null, ButtonKind.Secondary, () => { foreach (var c in wgFetched) wgChecked.Add(c.DedupKey); foreach (var i in wgItems) i.On = true; UpdateWgButtons(); }).Right();
         var unsel = UiKit.Button("Unselect all", null, ButtonKind.Secondary, () => { wgChecked.Clear(); foreach (var i in wgItems) i.On = false; UpdateWgButtons(); }).Right();
         wgTestBtn = UiKit.Button("Test", G.Bolt, ButtonKind.Secondary, () => _ = WgTestAsync(),
-            "Sends a real WireGuard handshake to the selected configs (or all) and shows the time – nothing else is sent").Right();
+            "Connects to the selected configs (or all) – WireGuard handshake, then a DNS query and a ping through the tunnel – and shows which ones really pass traffic").Right();
         var addAll = UiKit.Button("Add all", null, ButtonKind.Secondary, () => { AddWgConfigs(wgFetched.Select(c => c.Clone()).ToList(), null, "Discover"); FillWgList(); }).Right();
         wgAddBtn = UiKit.Button("Add selected", G.Add, ButtonKind.Primary, () =>
         {
@@ -262,6 +264,7 @@ public sealed partial class AppCore
             FillWgList();
         }).Right();
         var bottom = UiKit.Bar(wgLabel, clear, selAll, unsel, wgTestBtn, addAll, wgAddBtn);
+        wgBottom = bottom;
         bottom.Margin = new Thickness(0, 14, 0, 0);
         DockPanel.SetDock(bottom, Dock.Bottom);
 
@@ -296,9 +299,11 @@ public sealed partial class AppCore
             try
             {
                 var ep = await Task.Run(() => WireGuardClient.ResolveEndpoint(cfg, (h, ct) => DohResolver.ResolveOne(h, "wg", ct: ct), default));
-                int ms = await WireGuardClient.ProbeAsync(cfg, ep, 5000);
-                Log.I($"WARP: handshake with {ep} OK in {ms} ms");
-                wgWarpInfo.Text = $"✓ Added. The WARP server answered the handshake in {ms} ms – connect from Home › WireGuard.";
+                var (ms, data) = await WireGuardClient.TestAsync(cfg, ep, 6000);
+                Log.I($"WARP: handshake with {ep} OK in {ms} ms" + (data > 0 ? $", data OK in {data} ms" : data == -2 ? ", but no data came back" : ""));
+                wgWarpInfo.Text = data == -2
+                    ? "Added. The handshake works, but no data comes back on this network – try another port or scan for a working endpoint."
+                    : $"✓ Added. WARP works on this network (handshake {ms} ms) – connect from Home › WireGuard.";
             }
             catch (Exception e)
             {
@@ -352,17 +357,20 @@ public sealed partial class AppCore
         wgTestBtn.Text = "Stop";
         foreach (var c in targets) wgProbe[c.DedupKey] = -3;
         FillWgList();
-        using var gate = new SemaphoreSlim(16);
+        foreach (var c in targets) wgData.Remove(c.DedupKey);
+        using var gate = new SemaphoreSlim(8);
         var jobs = targets.Select(async c =>
         {
             await gate.WaitAsync(cts.Token).ConfigureAwait(false);
             try
             {
                 var ep = await Task.Run(() => WireGuardClient.ResolveEndpoint(c, (h, ct) => DohResolver.ResolveOne(h, "wg", ct: ct), cts.Token), cts.Token);
-                wgProbe[c.DedupKey] = await WireGuardClient.ProbeAsync(c, ep, 4000, cts.Token);
+                var (hs, data) = await WireGuardClient.TestAsync(c, ep, 5000, cts.Token);
+                wgData[c.DedupKey] = data;
+                wgProbe[c.DedupKey] = hs;
             }
             catch (OperationCanceledException) when (cts.IsCancellationRequested) { wgProbe.Remove(c.DedupKey); }
-            catch { wgProbe[c.DedupKey] = -2; }
+            catch { wgProbe[c.DedupKey] = -2; wgData.Remove(c.DedupKey); }
             finally { gate.Release(); Avalonia.Threading.Dispatcher.UIThread.Post(() => RefreshWgRow(c)); }
         }).ToList();
         try { await Task.WhenAll(jobs); } catch (OperationCanceledException) { }
@@ -371,7 +379,10 @@ public sealed partial class AppCore
         wgTestBtn.Text = "Test";
         FillWgList();
         int good = targets.Count(c => wgProbe.TryGetValue(c.DedupKey, out var v) && v > 0);
-        Log.I($"WireGuard test: {good} of {targets.Count} answered the handshake");
+        int data = targets.Count(c => wgData.TryGetValue(c.DedupKey, out var v) && v > 0);
+        Log.I($"WireGuard test: {good} of {targets.Count} answered the handshake, {data} pass data");
+        if (good > 0 && data == 0 && targets.Any(c => wgData.TryGetValue(c.DedupKey, out var v) && v == -2))
+            Toast("The handshakes work but no data comes back – this network drops WireGuard traffic to these servers. Try the IP scanner (WireGuard mode) for other endpoints.");
     }
 
     MenuBuilder WgRowMenu(WgConfig c)
@@ -389,9 +400,11 @@ public sealed partial class AppCore
         wgFetchBtn.Text = wgFetching ? "Fetching…" : "Fetch lists";
         wgFetchBtn.IsEnabled = !wgFetching;
         wgList.SetEmpty(wgFetching ? "Fetching…" : "No configs fetched yet", "Press Fetch lists.");
-        // tested ones first (fastest), then the rest in list order
-        var view = wgFetched.OrderBy(c => wgProbe.TryGetValue(c.DedupKey, out var v) && v > 0 ? v : int.MaxValue).ToList();
+        // working ones first (fastest), then handshake only, then the rest in list order
+        var view = wgFetched.OrderBy(c => wgData.TryGetValue(c.DedupKey, out var d) && d > 0 ? 0 : wgProbe.TryGetValue(c.DedupKey, out var h) && h > 0 && !(wgData.TryGetValue(c.DedupKey, out var d2) && d2 == -2) ? 1 : 2)
+                              .ThenBy(c => wgProbe.TryGetValue(c.DedupKey, out var v) && v > 0 ? v : int.MaxValue).ToList();
         wgItems.ReplaceAll(view.Select(WgItem));
+        wgBottom.IsVisible = wgFetched.Count > 0;
         UpdateWgButtons();
     }
 
@@ -407,7 +420,13 @@ public sealed partial class AppCore
         {
             if (v == -3) b.Add(new("testing…", Tint.Orange, G.Clock));
             else if (v == -2) b.Add(new("no answer", Tint.Red, G.Cancel));
-            else if (v > 0) b.Add(new($"handshake {v} ms", Tint.Green, G.Check));
+            else if (v > 0)
+            {
+                int d = wgData.TryGetValue(c.DedupKey, out var dv) ? dv : -1;
+                if (d > 0) b.Add(new($"works · {d} ms", Tint.Green, G.Check));
+                else if (d == -2) b.Add(new("handshake only – no data", Tint.Red, G.Warning));
+                else b.Add(new($"handshake {v} ms", Tint.Green, G.Check));
+            }
         }
         var have = Settings.Servers.Any(x => x.Protocol == TunnelProtocol.WireGuard && x.Wg()?.DedupKey == c.DedupKey);
         if (have) b.Add(new("In list", Tint.Green, G.Check));
@@ -436,7 +455,7 @@ public sealed class WgDialog : TxDialog
     readonly AppCore core;
     readonly TextBox name = UiKit.Input("", "(optional)"), endpoint = UiKit.Input("", "162.159.192.1:2408"),
         priv = UiKit.Input("", "base64, 44 characters"), peer = UiKit.Input("", "the server's public key"),
-        addr = UiKit.Input("", "172.16.0.2/32, fd01::2/128"), dns = UiKit.Input("", "1.1.1.1, 1.0.0.1"),
+        addr = UiKit.Input("", "172.16.0.2/32, fd01::2/128"), dns = UiKit.Input("", "empty = 1.1.1.1, 1.0.0.1"),
         mtu = UiKit.Input("", "1280"), keep = UiKit.Input("", "0 = off"), reserved = UiKit.Input("", "WARP: 1,2,3"),
         psk = UiKit.Input("", "(optional)", true), allowed = UiKit.Input("0.0.0.0/0, ::/0", "0.0.0.0/0, ::/0"),
         nMode = UiKit.Input("", "random · quic · hex:… · <b 0x…>"), nCount = UiKit.Input("", "5 or 2-5"), nSize = UiKit.Input("", "10-40"), nDelay = UiKit.Input("", "2-5 ms"),
@@ -466,6 +485,7 @@ public sealed class WgDialog : TxDialog
         keyRow.Children.Add(gen); keyRow.Children.Add(priv);
         AddRow(new RowOf(new FieldRow("Name", name), new FieldRow("Endpoint (host:port)", endpoint)));
         AddRow(new RowOf(new FieldRow("Private key", keyRow), new FieldRow("Peer public key", peer)));
+        pubInfo.Margin = new Thickness(2, 0, 0, 8);
         AddRow(pubInfo);
         AddRow(new RowOf(new FieldRow("Address", addr), new FieldRow("DNS", dns)));
         AddRow(new RowOf(new FieldRow("MTU", mtu), new FieldRow("Keepalive (s)", keep), new FieldRow("Reserved", reserved)) { StackBelow = 420 });

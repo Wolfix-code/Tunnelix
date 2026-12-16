@@ -57,6 +57,9 @@ sealed class ScannerPage
     public const int Index = 4;
     const string Cols = "2.4*,0.9*,*,1.1*,0.8*,1.1*,1.3*";
     static readonly string[] ColNames = { "IP", "Port", "TCP", "Handshake", "Loss", "Real delay", "Speed" };
+    /// <summary>WireGuard results: no TCP stage; the delay column is the data check through the tunnel.</summary>
+    static readonly string[] WgColNames = { "IP", "Port", "", "Handshake", "Loss", "Data", "Speed" };
+    internal const string DataTip = "Round trip of a DNS query / ping through the tunnel – ✗ = the handshake works but no data comes back on this network";
 
     readonly AppCore core;
     readonly ScanSettings S = ScanSettings.Load();
@@ -81,6 +84,8 @@ sealed class ScannerPage
     V2Server? template;
     ServerEntry? wgServer;
     bool WgMode => cProbe.SelectedIndex == (int)ProbeKind.WireGuard;
+    /// <summary>The results table never gets smaller than this (header + about six rows).</summary>
+    const double ResultsMinHeight = 300;
 
     public ScannerPage(AppCore c)
     {
@@ -93,17 +98,31 @@ sealed class ScannerPage
         startBtn = UiKit.Button("Start scan", G.Play, ButtonKind.Primary, StartStop);
         startBtn.MinWidth = 130;
         optBtn = UiKit.Button("Hide options", G.Settings, ButtonKind.Ghost, () => ShowOptions(!options!.IsVisible));
-        var header = UiKit.PageHeader("IP scanner", "Find working IPs in CDN or any other ranges – TCP, TLS / HTTP, real delay and speed, or WireGuard (WARP) endpoints", startBtn, optBtn);
+        var header = UiKit.PageHeader("IP scanner", "Working IPs in any range – CDN edges (TCP, TLS / HTTP, real delay, speed) or WireGuard endpoints", startBtn, optBtn);
         DockPanel.SetDock(header, Dock.Top);
         dock.Children.Add(header);
 
-        var tcard = TargetsCard(); DockPanel.SetDock(tcard, Dock.Top); dock.Children.Add(tcard);
-        options = OptionsCard(); DockPanel.SetDock(options, Dock.Top); dock.Children.Add(options);
-        var prog = ProgressRow(); DockPanel.SetDock(prog, Dock.Top); dock.Children.Add(prog);
+        // v2.3.1: the cards above the results are measured at their natural height and the page grows to fit them plus
+        // a usable results table – a fixed minimum let the table slide over the options on smaller windows
+        var top = new StackPanel();
+        top.Children.Add(TargetsCard());
+        options = OptionsCard(); top.Children.Add(options);
+        top.Children.Add(ProgressRow());
+        var topWrap = new NaturalHeight { Child = top };
+        DockPanel.SetDock(topWrap, Dock.Top); dock.Children.Add(topWrap);
         var bottom = BottomBar(); DockPanel.SetDock(bottom, Dock.Bottom); dock.Children.Add(bottom);
         dock.Children.Add(ResultsTable());
 
-        Root = new PageScroller(dock, 430, 760).Host;
+        var scroller = new PageScroller(dock, 430, 760);
+        double topH = 0;
+        void Grow()
+        {
+            double need = 78 + topH + Math.Max(56, bottom.DesiredSize.Height) + ResultsMinHeight;
+            if (Math.Abs(need - scroller.MinPageHeight) > 1) scroller.MinPageHeight = need;
+        }
+        topWrap.Measured = h => { topH = h; Dispatcher.UIThread.Post(Grow); };
+        bottom.SizeChanged += (_, _) => Dispatcher.UIThread.Post(Grow);
+        Root = scroller.Host;
         timer.Tick += (_, _) => { if (Sc.Version != seenVersion) Refresh(); };
         timer.Start();
         infoTimer.Tick += (_, _) => { infoTimer.Stop(); UpdateTargetsInfo(); };
@@ -272,7 +291,7 @@ sealed class ScannerPage
         tDelay.Toggled += _ => Enable(); tSpeed.Toggled += _ => Enable();
         Enable();
 
-        var useSel = UiKit.Button("Use the selected server", G.Check, ButtonKind.Secondary, () =>
+        var useSel = useSelBtn = UiKit.Button("Use the selected server", G.Check, ButtonKind.Secondary, () =>
         {
             if (WgMode)
             {
@@ -288,14 +307,14 @@ sealed class ScannerPage
         var clearTpl = UiKit.Button(null, G.Cancel, ButtonKind.Ghost, () => { if (WgMode) { wgServer = null; S.WgServerId = ""; S.Save(); UpdateTemplateRow(); } else UseTemplate(null, false); }, "No config – TCP and handshake only");
         sniRow = new RowOf(new FieldRow("SNI", iSni), new FieldRow("HTTP Host", iHost));
         verifyRow = new SettingRow("Verify the certificate", "Keep only IPs whose TLS certificate is valid for the SNI – the IP really serves that domain", tVerify);
-        delayRow = new SettingRow("Real delay through Xray", "Tests the best results with the config above (its address replaced by the IP, SNI / Host kept)", tDelay);
+        delayRow = new SettingRow("Real delay through Xray", "", tDelay);
         delayTopRow = new FieldRow("Real-delay test for the best … results", iDelayTop);
         speedRow = new SettingRow("Download speed", "Measures the fastest results one at a time (≈10 s each)", tSpeed);
         tplRow = new SettingRow("V2Ray config", "", new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { useSel, clearTpl } }) { Divider = false };
 
         var card = UiKit.Card(
             new SectionTitle { Text = "Options", Glyph = G.Settings },
-            new RowOf(new FieldRow("Ports (comma separated, ranges like 2050-2060)", iPorts), new FieldRow("After the TCP connect", cProbe)),
+            new RowOf(new FieldRow("Ports (comma separated, ranges like 2050-2060)", iPorts), probeRow = new FieldRow("After the TCP connect", cProbe)),
             sniRow,
             new RowOf(new FieldRow("Max IPs", iMax), new FieldRow("Random IPs per /24 (0 = all)", iPer), new FieldRow("At once (1–1024)", iConc)),
             new RowOf(new FieldRow("Timeout (ms)", iTimeout), new FieldRow("Retries (for the loss column)", iRetries)),
@@ -354,26 +373,40 @@ sealed class ScannerPage
             {
                 if (cur.Trim().Length > 0) core.Toast("The ranges were replaced by the Cloudflare WARP ranges (WireGuard mode).");
                 targets.Text = string.Join("\n", Warp.EndpointRanges.Where(r => !r.Contains(':')));
+                UpdateTargetsInfo();
             }
             // the common WARP ports – every port multiplies the probes; more are listed under Discover › WireGuard › Port
             iPorts.Text = string.Join(", ", Warp.Ports.Take(12));
         }
         else if (c != null) iPorts.Text = c.Port.ToString();
         if (S.PerBlock == 0 || S.PerBlock > 16) iPer.Text = "8";
-        tDelay.IsChecked = false;
+        tDelay.IsChecked = true;   // WireGuard: the data check
         ShowOptions(true);
         S.Save();
         UpdateTemplateRow();
         if (s == null) core.Toast("WireGuard mode needs a WireGuard config (its keys are used for the handshakes) – get a free WARP config on Discover › WireGuard first.");
     }
 
-    Control sniRow = null!, verifyRow = null!, delayRow = null!, delayTopRow = null!;
-    SettingRow speedRow = null!;
+    Control sniRow = null!, verifyRow = null!;
+    SettingRow speedRow = null!, delayRow = null!;
+    FieldRow delayTopRow = null!;
+    FlatButton createBtn = null!, replaceBtn = null!, useSelBtn = null!;
+    FieldRow probeRow = null!;
 
     void UpdateTemplateRow()
     {
         bool wgm = WgMode;
-        sniRow.IsVisible = verifyRow.IsVisible = delayRow.IsVisible = delayTopRow.IsVisible = !wgm;
+        sniRow.IsVisible = verifyRow.IsVisible = !wgm;
+        delayRow.Title.Text = wgm ? "Data check through the tunnel" : "Real delay through Xray";
+        delayRow.Desc.Text = wgm ? "A DNS query and a ping through every endpoint that answered – a handshake alone does not prove that traffic passes; filtered networks often drop the data"
+                                 : "Tests the best results with the config above (its address replaced by the IP, SNI / Host kept)";
+        delayRow.Desc.IsVisible = true;
+        probeRow.Caption.Text = (wgm ? "Test" : "After the TCP connect").ToUpperInvariant();
+        ToolTip.SetTip(useSelBtn, wgm ? "The WireGuard server selected on the Home page" : "The V2Ray server selected on the Home page");
+        delayTopRow.Caption.Text = (wgm ? "Data check for the best … endpoints" : "Real-delay test for the best … results").ToUpperInvariant();
+        ToolTip.SetTip(createBtn, wgm ? "Copies of the WireGuard config with the chosen endpoints, added at the end of the WireGuard list"
+                                      : "Copies of the config with the chosen IPs, added at the end of the V2Ray list");
+        ToolTip.SetTip(replaceBtn, wgm ? "Put the chosen endpoint into the WireGuard config itself" : "Put the chosen IP into the config itself (SNI / Host keep the domain)");
         speedRow.Desc.Text = wgm ? "Measures the fastest endpoints one at a time through a WireGuard tunnel (≈10 s each)" : "Measures the fastest results one at a time (≈10 s each)";
         if (wgm)
         {
@@ -488,8 +521,13 @@ sealed class ScannerPage
         var sorted = IpScanner.Sort(view, S.SortColumn, S.SortDescending).Take(5000).ToList();
         rows.ReplaceAll(sorted.Select(r => new ScanRowVm { R = r, Selected = selected.Contains(Key(r)) }));
         empty.IsVisible = rows.Count == 0;
+        bool wgView = all.Count > 0 ? all.All(r => r.Probe == "WireGuard") : WgMode;
         for (int i = 0; i < headers.Length; i++)
-            headers[i].Text = ColNames[i] + (i == S.SortColumn ? (S.SortDescending ? "  ↓" : "  ↑") : "");
+        {
+            var name = wgView ? WgColNames[i] : ColNames[i];
+            headers[i].Text = name + (name.Length > 0 && i == S.SortColumn ? (S.SortDescending ? "  ↓" : "  ↑") : "");
+            ToolTip.SetTip(headers[i], name.Length == 0 ? null : wgView && i == 5 ? DataTip : "Sort by " + name.ToLowerInvariant());
+        }
         UpdateCount();
     }
 
@@ -586,13 +624,13 @@ sealed class ScannerPage
         copy.Click += (_, _) => CopyMenu(copy);
         var export = UiKit.Button("Export", G.Save, ButtonKind.Secondary).Right();
         export.Click += (_, _) => ExportMenu(export);
-        var create = UiKit.Button("Create servers", G.Add, ButtonKind.Primary, () => CreateServers(Chosen()), "Copies of the config with the chosen IPs, added at the end of the V2Ray list").Right();
-        var replace = UiKit.Button("Use as address", G.Edit, ButtonKind.Secondary, () =>
+        var create = createBtn = UiKit.Button("Create servers", G.Add, ButtonKind.Primary, () => CreateServers(Chosen())).Right();
+        var replace = replaceBtn = UiKit.Button("Use as address", G.Edit, ButtonKind.Secondary, () =>
         {
             var c = Chosen();
             if (c.Count != 1) { core.Toast("Select exactly one result."); return; }
             _ = ReplaceAddress(c[0]);
-        }, "Put the chosen IP into the config itself (SNI / Host keep the domain)").Right();
+        }).Right();
         var clear = UiKit.Button(null, G.Delete, ButtonKind.Ghost, () =>
         {
             if (Sc.Running) return;
@@ -778,11 +816,12 @@ sealed class ScanRowView : Border
         var r = vm.R;
         Set(0, r.Ip, "B.Text");
         Set(1, r.Port.ToString(), "B.Dim");
-        SetMs(2, r.TcpMs);
+        if (r.Probe == "WireGuard") Set(2, "", "B.Faint");
+        else SetMs(2, r.TcpMs);
         if (r.Probe == "TCP") Set(3, "–", "B.Faint");
         else SetMs(3, r.TlsMs, r.TlsMs == -2 ? r.Note : r.Probe + (r.Note.Length > 0 ? " · " + r.Note : ""));
         Set(4, r.Loss + "%", r.Loss == 0 ? "B.Dim" : r.Loss >= 50 ? "B.Red" : "B.Orange");
-        SetMs(5, r.DelayMs);
+        SetMs(5, r.DelayMs, r.Probe == "WireGuard" && r.DelayMs == -2 ? "Handshake OK, but no data came back through the tunnel" : null);
         if (r.Kbps > 0) Set(6, SpeedTest.Format(r.Kbps), "B.Green");
         else Set(6, r.Kbps == -2 ? "✗" : "–", r.Kbps == -2 ? "B.Red" : "B.Faint");
         Shade();

@@ -312,6 +312,22 @@ public sealed class WireGuardClient : IIpTunnel
     public IPEndPoint? EndpointOverride { get; set; }
     /// <summary>Called right after the UDP socket is created (keeps it out of the tunnel where needed).</summary>
     public Action<Socket>? SocketCreated { get; set; }
+    /// <summary>The app's “Custom DNS” setting: used instead of the config's DNS when set.</summary>
+    public List<IPAddress>? CustomDns { get; set; }
+    /// <summary>
+    /// After the handshake a DNS query + ping go through the tunnel to the DNS server. Some networks let the handshake
+    /// through but drop WireGuard data – without this check the app would show “Connected” with no internet.
+    /// </summary>
+    public bool DataCheck { get; set; } = true;
+    /// <summary>False: a failed data check is only reported in <see cref="DataRttMs"/> (tests), true: Connect throws.</summary>
+    public bool RequireData { get; set; } = true;
+    /// <summary>Handshake time of the connection (ms).</summary>
+    public int HandshakeMs { get; private set; } = -1;
+    /// <summary>Round trip of the data check (ms); -1 not checked (split-tunnel config), -2 no answer.</summary>
+    public int DataRttMs { get; private set; } = -1;
+
+    /// <summary>Cloudflare DNS – used when a config has no DNS line (many shared WARP links have none).</summary>
+    public static readonly IPAddress[] FallbackDns = { IPAddress.Parse("1.1.1.1"), IPAddress.Parse("1.0.0.1") };
 
     readonly WgConfig cfg;
     readonly IVpnLogger log;
@@ -389,15 +405,25 @@ public sealed class WireGuardClient : IIpTunnel
         }
         established = true;
         int ms = (int)sw.ElapsedMilliseconds;
+        HandshakeMs = Math.Max(1, ms);
         timer = new Thread(TimerLoop) { IsBackground = true, Name = "wg-timer" };
         timer.Start();
-        log.I($"WireGuard: connected in {ms} ms (ChaCha20-Poly1305, {WgAead.Implementation})");
+        log.I($"WireGuard: handshake OK in {ms} ms (ChaCha20-Poly1305, {WgAead.Implementation})");
+
+        var dns = EffectiveDns();
+        try { if (DataCheck) CheckData(dns, ct); }
+        catch
+        {
+            established = false;   // Connect fails – no OnClosed for a session that never started
+            Shutdown("data check failed", true, quiet: true);
+            throw;
+        }
 
         var info = new NegotiatedInfo
         {
             LocalIPv4 = Addr(AddressFamily.InterNetwork),
             LocalIPv6 = Addr(AddressFamily.InterNetworkV6),
-            DnsServers = cfg.Dns.Select(d => IPAddress.TryParse(d, out var ip) ? ip : null).OfType<IPAddress>().ToList(),
+            DnsServers = dns,
             Mtu = mtu,
             ServerAddress = remote.Address,
             Auth = "WireGuard (Curve25519)",
@@ -406,6 +432,145 @@ public sealed class WireGuardClient : IIpTunnel
         };
         return info;
     }
+
+    /// <summary>Custom DNS (app setting) → the config's DNS → Cloudflare.</summary>
+    List<IPAddress> EffectiveDns()
+    {
+        if (CustomDns is { Count: > 0 }) return CustomDns.ToList();
+        var l = cfg.Dns.Select(d => IPAddress.TryParse(d, out var ip) ? ip : null).OfType<IPAddress>().ToList();
+        if (l.Count > 0) return l;
+        l = FallbackDns.ToList();
+        if (Addr(AddressFamily.InterNetworkV6) != null) l.Add(IPAddress.Parse("2606:4700:4700::1111"));
+        log.I("WireGuard: the config has no DNS – using 1.1.1.1 / 1.0.0.1");
+        return l;
+    }
+
+    // ------------------------------------------------------------------ data check
+
+    readonly ManualResetEventSlim checkReply = new(false);
+    long checkSentAt, checkUntil;
+
+    /// <summary>The answer to a check packet: echo reply with id 0x7a7a, or the DNS answer to port 40000–40005 with id 0x4n7a.</summary>
+    static bool IsCheckReply(byte[] p, int len)
+    {
+        int ihl = (p[0] & 15) * 4;
+        if (len < ihl + 8) return false;
+        if (p[9] == 1) return p[ihl] == 0 && p[ihl + 4] == 0x7a && p[ihl + 5] == 0x7a;
+        if (p[9] != 17 || len < ihl + 12) return false;
+        int sp = p[ihl] << 8 | p[ihl + 1], dp = p[ihl + 2] << 8 | p[ihl + 3];
+        return sp == 53 && dp is >= 40000 and <= 40005 && (p[ihl + 8] & 0xF8) == 0x40 && p[ihl + 9] == 0x7a;
+    }
+
+    /// <summary>True when the config sends <paramref name="a"/> through the tunnel (AllowedIPs).</summary>
+    bool Routed(IPAddress a)
+    {
+        var ab = a.GetAddressBytes();
+        foreach (var r in cfg.AllowedIps.DefaultIfEmpty("0.0.0.0/0"))
+        {
+            if (!WgConfig.TryCidr(r, out var net, out int bits) || net.AddressFamily != a.AddressFamily) continue;
+            var nb = net.GetAddressBytes();
+            bool ok = true;
+            for (int i = 0; i < nb.Length && ok; i++)
+            {
+                int take = Math.Clamp(bits - i * 8, 0, 8);
+                if (take == 0) break;
+                int mask = 0xFF << (8 - take) & 0xFF;
+                ok = (nb[i] & mask) == (ab[i] & mask);
+            }
+            if (ok) return true;
+        }
+        return false;
+    }
+
+    void CheckData(List<IPAddress> dns, CancellationToken ct)
+    {
+        var src = Addr(AddressFamily.InterNetwork);
+        var dst = dns.FirstOrDefault(d => d.AddressFamily == AddressFamily.InterNetwork && Routed(d));
+        if (dst == null && Routed(FallbackDns[0])) dst = FallbackDns[0];
+        if (src == null || dst == null) { log.D("WireGuard: data check skipped (no IPv4 DNS inside the tunnel)"); return; }
+        for (int round = 0; round < 2; round++)
+        {
+            if (round == 1)
+            {
+                // a fresh session (with new noise) before giving up – the first one may have been flagged
+                log.W("WireGuard: no data came back – trying a new handshake");
+                Interlocked.Exchange(ref handshakeStarted, 0);
+                var old = current;
+                TriggerHandshake();
+                var until = Environment.TickCount64 + 6000;
+                while (current == old && Environment.TickCount64 < until && !IsClosed) { ct.ThrowIfCancellationRequested(); Thread.Sleep(50); }
+            }
+            checkReply.Reset();
+            Volatile.Write(ref checkUntil, Environment.TickCount64 + 15000);
+            for (int i = 0; i < 3 && !IsClosed; i++)
+            {
+                Interlocked.Exchange(ref checkSentAt, Stopwatch.GetTimestamp());
+                var q = CheckPackets(src, dst, (ushort)(round * 3 + i));
+                foreach (var p in q) SendIpPacket(p, 0, p.Length);
+                if (checkReply.Wait(1300, ct)) break;
+            }
+            if (checkReply.IsSet)
+            {
+                log.I($"WireGuard: data OK – {dst} answered through the tunnel in {DataRttMs} ms");
+                return;
+            }
+        }
+        DataRttMs = -2;
+        if (IsClosed) throw new IOException("WireGuard: the connection was closed");
+        const string msg = "WireGuard: handshake OK, but no data comes back through the tunnel – this network (or the server) drops WireGuard data to this endpoint. " +
+                           "Try another endpoint / port (IP scanner › WireGuard), other noise settings, or another config.";
+        if (RequireData) throw new IOException(msg);
+        log.W(msg);
+    }
+
+    /// <summary>A DNS query (A cloudflare.com) and a ping from the tunnel address to <paramref name="dst"/>.</summary>
+    static byte[][] CheckPackets(IPAddress src, IPAddress dst, ushort seq)
+    {
+        var name = new List<byte> { (byte)(0x40 + seq), 0x7a, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0 };
+        foreach (var l in new[] { "cloudflare", "com" }) { name.Add((byte)l.Length); name.AddRange(Encoding.ASCII.GetBytes(l)); }
+        name.AddRange(new byte[] { 0, 0, 1, 0, 1 });
+        var udp = new byte[8 + name.Count];
+        BinaryPrimitives.WriteUInt16BigEndian(udp, (ushort)(40000 + seq)); BinaryPrimitives.WriteUInt16BigEndian(udp.AsSpan(2), 53);
+        BinaryPrimitives.WriteUInt16BigEndian(udp.AsSpan(4), (ushort)udp.Length); name.CopyTo(udp, 8);   // UDP checksum 0 = none (allowed on IPv4)
+        var icmp = new byte[16]; icmp[0] = 8; icmp[4] = 0x7a; icmp[5] = 0x7a; BinaryPrimitives.WriteUInt16BigEndian(icmp.AsSpan(6), seq);
+        BinaryPrimitives.WriteUInt16BigEndian(icmp.AsSpan(2), Checksum(icmp, 0, icmp.Length));
+        return new[] { Ip4(src, dst, 17, udp, seq), Ip4(src, dst, 1, icmp, seq) };
+    }
+
+    static byte[] Ip4(IPAddress src, IPAddress dst, byte proto, byte[] payload, ushort id)
+    {
+        var p = new byte[20 + payload.Length];
+        p[0] = 0x45; BinaryPrimitives.WriteUInt16BigEndian(p.AsSpan(2), (ushort)p.Length); BinaryPrimitives.WriteUInt16BigEndian(p.AsSpan(4), (ushort)(0x7a00 + id));
+        p[8] = 64; p[9] = proto;
+        src.GetAddressBytes().CopyTo(p, 12); dst.GetAddressBytes().CopyTo(p, 16);
+        BinaryPrimitives.WriteUInt16BigEndian(p.AsSpan(10), Checksum(p, 0, 20));
+        payload.CopyTo(p, 20);
+        return p;
+    }
+
+    static ushort Checksum(byte[] b, int off, int len)
+    {
+        uint s = 0;
+        for (int i = 0; i + 1 < len; i += 2) s += (uint)(b[off + i] << 8 | b[off + i + 1]);
+        if ((len & 1) == 1) s += (uint)(b[off + len - 1] << 8);
+        while (s >> 16 != 0) s = (s & 0xFFFF) + (s >> 16);
+        return (ushort)~s;
+    }
+
+    /// <summary>
+    /// v2.3: the full test for lists and the scanner – handshake plus the data check. (handshake ms, data ms or -2 /
+    /// -1 when the config is split-tunnel). Throws when the handshake fails.
+    /// </summary>
+    public static Task<(int handshake, int data)> TestAsync(WgConfig cfg, IPEndPoint? ep, int timeoutMs, CancellationToken ct = default, Action<Socket>? socketCreated = null) =>
+        Task.Run(() =>
+        {
+            var c = new WireGuardClient(cfg, new NullLog()) { EndpointOverride = ep, ConnectTimeoutMs = timeoutMs, RequireData = false, SocketCreated = socketCreated };
+            using var reg = ct.Register(() => c.Abort("cancelled"));
+            try { c.Connect(ct); return (c.HandshakeMs, c.DataRttMs); }
+            finally { c.Disconnect(); }
+        }, ct);
+
+    sealed class NullLog : IVpnLogger { public void Log(char level, string msg) { } }
 
     IPAddress? Addr(AddressFamily f)
     {
@@ -566,6 +731,11 @@ public sealed class WireGuardClient : IIpTunnel
         else if (ver == 6 && plen >= 40) len = BinaryPrimitives.ReadUInt16BigEndian(plain.AsSpan(4)) + 40;
         else return;
         if (len > plen || len < 20) return;
+        if (ver == 4 && Environment.TickCount64 < Volatile.Read(ref checkUntil) && IsCheckReply(plain, len))
+        {
+            if (!checkReply.IsSet) { DataRttMs = Math.Max(1, (int)Stopwatch.GetElapsedTime(Interlocked.Read(ref checkSentAt)).TotalMilliseconds); checkReply.Set(); }
+            return;   // late answers of the check are dropped, not given to the system
+        }
         Interlocked.Add(ref rx, len);
         var pkt = plain.AsSpan(0, len).ToArray();
         try { PacketSink?.Invoke(pkt, 0, len); } catch (Exception e) { log.W("Tunnel write error: " + e.Message); }

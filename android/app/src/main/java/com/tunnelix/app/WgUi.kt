@@ -489,6 +489,9 @@ class WgPages(private val a: MainActivity, private val prefs: Prefs) {
     private val checked = HashSet<String>()
     /** dedupKey → handshake ms; -3 testing, -2 no reply. */
     private val probe = ConcurrentHashMap<String, Int>()
+    /** v2.3.1: dedupKey → data check ms through the tunnel; -2 no data, -1 not checked. */
+    private val dataMs = ConcurrentHashMap<String, Int>()
+    private var bottom: View? = null
     private var rows: List<WgConfig> = emptyList()
     private var have: Set<String> = emptySet()
     private var fetching = false
@@ -520,7 +523,7 @@ class WgPages(private val a: MainActivity, private val prefs: Prefs) {
         list.setOnItemClickListener { _, _, pos, _ -> rows.getOrNull(pos - list.headerViewsCount)?.let { c -> if (!checked.remove(c.dedupKey)) checked += c.dedupKey; adapter.notifyDataSetChanged(); updateBar() } }
         list.setOnItemLongClickListener { _, v, pos, _ -> rows.getOrNull(pos - list.headerViewsCount)?.let { rowMenu(v, it) }; true }
         root.addView(list, lp(MP, 0, 1f))
-        root.addView(bottomBar(), lp(MP, WC))
+        root.addView(bottomBar().also { bottom = it }, lp(MP, WC))
         built = true
         refreshDiscover()
         return root
@@ -587,7 +590,7 @@ class WgPages(private val a: MainActivity, private val prefs: Prefs) {
         h.addView(testChip, lp(WC, WC, r = 8))
         h.addView(small("Select all") { fetched.forEach { checked += it.dedupKey }; adapter.notifyDataSetChanged(); updateBar() }, lp(WC, WC, r = 8))
         h.addView(small("Unselect all") { checked.clear(); adapter.notifyDataSetChanged(); updateBar() }, lp(WC, WC, r = 8))
-        h.addView(small("Clear list") { testGen++; testing = false; fetched.clear(); checked.clear(); probe.clear(); refreshDiscover() })
+        h.addView(small("Clear list") { testGen++; testing = false; fetched.clear(); checked.clear(); probe.clear(); dataMs.clear(); refreshDiscover() })
         v.addView(HorizontalScrollView(ctx).apply { isHorizontalScrollBarEnabled = false; addView(h) })
         return v
     }
@@ -623,14 +626,15 @@ class WgPages(private val a: MainActivity, private val prefs: Prefs) {
                     cfg.name = (if (acct.warpPlus) "WARP+ " else "WARP ") + cfg.endpoint
                     VpnHub.i("WARP: account ready (${if (acct.warpPlus) "WARP+" else "free"}), endpoint ${cfg.endpoint}")
                     if (addConfigs(listOf(cfg), ArrayList(), "WARP") == 0) { registering = false; setBtn(genBtn, "Generate & add", true); return@onSuccess }
-                    warpInfo.text = "Added – checking the handshake…"
-                    // quick handshake check so the user knows right away whether this network lets WARP through
+                    warpInfo.text = "Added – checking the connection…"
+                    // quick check (handshake + data) so the user knows right away whether this network lets WARP through
                     Thread {
                         val msg = try {
                             val e = WireGuardClient.resolveEndpoint(cfg) { h -> DohResolver.resolveOne(h, "wg") }
-                            val ms = WireGuardClient.probe(cfg, e, 5000, SocketProtector.NONE)
-                            VpnHub.i("WARP: handshake with $e OK in $ms ms")
-                            "✓ Added. The WARP server answered the handshake in $ms ms – connect from Home › WireGuard."
+                            val (ms, data) = WireGuardClient.test(cfg, e, 6000, SocketProtector.NONE)
+                            VpnHub.i("WARP: handshake with $e OK in $ms ms" + if (data > 0) ", data OK in $data ms" else if (data == -2) ", but no data came back" else "")
+                            if (data == -2) "Added. The handshake works, but no data comes back on this network – try another port or scan for a working endpoint."
+                            else "✓ Added. WARP works on this network (handshake $ms ms) – connect from Home › WireGuard."
                         } catch (e: Exception) {
                             VpnHub.w("WARP: no handshake reply from ${cfg.endpoint} – ${e.message}")
                             "Added, but the WARP server did not answer the handshake on this network. Try another port, keep the noise on, or scan for a working endpoint."
@@ -676,23 +680,28 @@ class WgPages(private val a: MainActivity, private val prefs: Prefs) {
         if (targets.isEmpty()) { a.toast("Nothing to test – fetch the lists first"); return }
         val gen = ++testGen
         testing = true
-        targets.forEach { probe[it.dedupKey] = -3 }
+        targets.forEach { probe[it.dedupKey] = -3; dataMs.remove(it.dedupKey) }
         refreshDiscover()
-        val pool = Executors.newFixedThreadPool(16) { r -> Thread(r, "wg-test").apply { isDaemon = true } }
+        // handshake + data check through the tunnel: a handshake alone does not prove that traffic passes
+        val pool = Executors.newFixedThreadPool(8) { r -> Thread(r, "wg-test").apply { isDaemon = true } }
         var left = targets.size
         for (c in targets) pool.execute {
             if (gen != testGen) return@execute
-            val ms = try {
+            val (ms, data) = try {
                 val e = WireGuardClient.resolveEndpoint(c) { h -> DohResolver.resolveOne(h, "wg") }
-                WireGuardClient.probe(c, e, 4000, SocketProtector.NONE) { gen != testGen }
-            } catch (_: Exception) { -2 }
+                WireGuardClient.test(c, e, 5000, SocketProtector.NONE)
+            } catch (_: Exception) { -2 to -1 }
             a.runOnUiThread {
                 if (gen != testGen) return@runOnUiThread
                 probe[c.dedupKey] = if (ms > 0) ms else if (ms == 0) 1 else -2
+                dataMs[c.dedupKey] = data
                 if (--left == 0) {
                     testing = false
                     val good = targets.count { (probe[it.dedupKey] ?: 0) > 0 }
-                    VpnHub.i("WireGuard test: $good of ${targets.size} answered the handshake")
+                    val works = targets.count { (dataMs[it.dedupKey] ?: 0) > 0 }
+                    VpnHub.i("WireGuard test: $good of ${targets.size} answered the handshake, $works pass data")
+                    if (good > 0 && works == 0 && targets.any { dataMs[it.dedupKey] == -2 })
+                        a.toast("The handshakes work but no data comes back – this network drops WireGuard traffic to these servers. Try the IP scanner (WireGuard mode).")
                     refreshDiscover()
                 } else adapter.notifyDataSetChanged()
             }
@@ -716,12 +725,15 @@ class WgPages(private val a: MainActivity, private val prefs: Prefs) {
         if (!built) return
         setBtn(fetchBtn, if (fetching) "Fetching…" else "Fetch lists", !fetching)
         have = WgServers.keys()
-        // tested ones first (fastest), then the rest in list order
-        rows = fetched.withIndex().sortedWith(compareBy({ (probe[it.value.dedupKey] ?: 0).let { v -> if (v > 0) v else Int.MAX_VALUE } }, { it.index })).map { it.value }
+        // working ones first (fastest), then handshake only, then the rest in list order
+        rows = fetched.withIndex().sortedWith(compareBy(
+            { val k = it.value.dedupKey; val d = dataMs[k] ?: -1; val h = probe[k] ?: 0; if (d > 0) 0 else if (h > 0 && d != -2) 1 else 2 },
+            { (probe[it.value.dedupKey] ?: 0).let { v -> if (v > 0) v else Int.MAX_VALUE } }, { it.index })).map { it.value }
         checked.retainAll(fetched.map { it.dedupKey }.toSet())
         adapter.notifyDataSetChanged()
         emptyView.text = if (fetching) "Fetching…" else "No configs fetched yet – press Fetch lists."
         emptyView.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
+        bottom?.visibility = if (fetched.isEmpty()) View.GONE else View.VISIBLE
         updateBar()
     }
 
@@ -763,7 +775,14 @@ class WgPages(private val a: MainActivity, private val prefs: Prefs) {
                 null -> right.text = ""
                 -3 -> { right.text = "…"; right.setTextColor(p.orange) }
                 -2 -> { right.text = "✗"; right.setTextColor(p.red) }
-                else -> { right.text = "$v ms"; right.setTextColor(if (v < 500) p.green else p.orange) }
+                else -> {
+                    val d = dataMs[c.dedupKey] ?: -1
+                    when {
+                        d > 0 -> { right.text = "✓ $d ms"; right.setTextColor(p.green) }
+                        d == -2 -> { right.text = "no data"; right.setTextColor(p.red) }
+                        else -> { right.text = "$v ms"; right.setTextColor(if (v < 500) p.green else p.orange) }
+                    }
+                }
             }
             return row
         }

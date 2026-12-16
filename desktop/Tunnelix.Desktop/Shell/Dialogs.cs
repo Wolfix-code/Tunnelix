@@ -16,8 +16,8 @@ namespace Tunnelix.Desktop.Shell;
 /// </summary>
 public class TxDialog : Window
 {
-    protected readonly StackPanel Body = new() { Spacing = 4, Margin = new Thickness(24, 4, 24, 20) };
-    protected readonly StackPanel Buttons = new() { Orientation = Orientation.Horizontal, Spacing = 10, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
+    protected readonly StackPanel Body = new() { Spacing = 4, Margin = new Thickness(24, 4, 24, 0) };
+    protected readonly StackPanel Buttons = new() { Orientation = Orientation.Horizontal, Spacing = 10, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(24, 14, 24, 20) };
     readonly TextBlock title = new() { FontSize = 12.667, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0), IsHitTestVisible = false };
     public Func<bool>? Accept;
     public bool EnterAccepts = true;
@@ -48,8 +48,21 @@ public class TxDialog : Window
         var dock = new DockPanel();
         DockPanel.SetDock(strip, Dock.Top);
         dock.Children.Add(strip);
-        Body.Children.Add(Buttons);
-        dock.Children.Add(Body);
+        // v2.3.1: the buttons stay at the bottom and the fields scroll when the dialog is taller than the screen
+        // (the WireGuard editor with its anti-filter options is ~900 px – too tall for 768 px laptop screens)
+        DockPanel.SetDock(Buttons, Dock.Bottom);
+        dock.Children.Add(Buttons);
+        dock.Children.Add(new ScrollViewer
+        {
+            Content = Body,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+        });
+        Opened += (_, _) =>
+        {
+            if ((Screens.ScreenFromWindow(this) ?? Screens.Primary) is { } scr)
+                MaxHeight = Math.Max(320, scr.WorkingArea.Height / scr.Scaling - 24);
+        };
         var frame = new Border { Child = dock, BorderThickness = new Thickness(OperatingSystem.IsWindows() ? 0 : 1) }
             .Res(Border.BackgroundProperty, "B.Card").Res(Border.BorderBrushProperty, "B.BorderStrong");
         Content = frame;
@@ -60,7 +73,7 @@ public class TxDialog : Window
         };
     }
 
-    protected void AddRow(Control c) => Body.Children.Insert(Body.Children.Count - 1, c);
+    protected void AddRow(Control c) => Body.Children.Add(c);
 
     protected FlatButton AddButton(string text, string? glyph, ButtonKind kind, Action click)
     {

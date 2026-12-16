@@ -216,6 +216,16 @@ object DohResolver {
         return (a + b).filter { !looksPoisoned(it) } to minOf(t4, t6)
     }
 
+    /** v2.3.1: the provider behind a well-known server address (for the test results), "" when unknown. */
+    fun providerName(server: String): String = when (hostOf(server.trim())) {
+        "1.1.1.1", "1.0.0.1", "2606:4700:4700::1111", "2606:4700:4700::1001", "cloudflare-dns.com", "one.one.one.one" -> "Cloudflare"
+        "8.8.8.8", "8.8.4.4", "2001:4860:4860::8888", "2001:4860:4860::8844", "dns.google" -> "Google"
+        "9.9.9.9", "149.112.112.112", "9.9.9.10", "9.9.9.11", "2620:fe::fe", "2620:fe::9", "dns.quad9.net" -> "Quad9"
+        "208.67.222.222", "208.67.220.220", "doh.opendns.com" -> "OpenDNS"
+        "94.140.14.14", "94.140.15.15", "dns.adguard-dns.com" -> "AdGuard"
+        else -> ""
+    }
+
     /** Test button: resolves [testHost] through one server. (ok, ms, "1.2.3.4" or the error). */
     fun testServer(server: String, testHost: String = "www.google.com"): Triple<Boolean, Int, String> {
         val url = normalize(server)

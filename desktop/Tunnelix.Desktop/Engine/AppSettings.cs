@@ -163,6 +163,8 @@ public sealed class AppSettings
     public bool DohOvpn { get; set; } = true;
     public bool DohV2 { get; set; } = true;
     public bool DohWg { get; set; } = true;
+    /// <summary>v2.3.1: 1 = Quad9 migration done (see DohResolver.MigrateQuad9).</summary>
+    public int DohVersion { get; set; }
 
     public void ApplyDoh() =>
         DohResolver.Configure(DohMode, DohServers.Split(new[] { '\n', '\r', ',', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries),
@@ -325,6 +327,7 @@ public sealed class AppSettings
             s.TabsVersion = 15;
         }
         s.LifetimeSince ??= DateTime.Now;
+        if (s.DohVersion < 1) { s.DohServers = DohResolver.MigrateQuad9(s.DohServers ?? ""); s.DohVersion = 1; }
         if (OperatingSystem.IsMacOS()) { s.Mode = ConnectionMode.Proxy; s.KillSwitch = false; }   // macOS: proxy mode only (no TUN yet)
         s.LoadServers();
         s.ApplyDoh();
@@ -514,7 +517,11 @@ public sealed class AppSettings
                 return new OpenVpnClient(pr, cfg, log, "win");
             case TunnelProtocol.WireGuard:
                 var wg = s.Wg() ?? throw new IOException("The WireGuard config of this server is missing or broken – edit or import it again");
-                return new WireGuardClient(wg, log) { Resolver = (h, ct) => DohResolver.ResolveOne(h, "wg", ct: ct) };
+                return new WireGuardClient(wg, log)
+                {
+                    Resolver = (h, ct) => DohResolver.ResolveOne(h, "wg", ct: ct),
+                    CustomDns = cfg.CustomDnsEnabled ? cfg.DnsServers.Select(d => System.Net.IPAddress.TryParse(d, out var ip) ? ip : null).OfType<System.Net.IPAddress>().ToList() : null,
+                };
             default:
                 return new SstpClient(cfg, log);
         }
