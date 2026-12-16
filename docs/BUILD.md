@@ -65,7 +65,7 @@ The build scripts below run it for you.
 
 | File | Source |
 |---|---|
-| `android/app/libs/libv2ray.aar` | [AndroidLibXrayLite v26.11.9](https://github.com/2dust/AndroidLibXrayLite/releases/tag/v26.11.9) |
+| `android/app/libs/libv2ray.aar` | [AndroidLibXrayLite v26.12.11](https://github.com/2dust/AndroidLibXrayLite/releases/tag/v26.12.11) |
 | `desktop/Tunnelix.Desktop/Native/xray/xray.exe.gz` | [Xray-core v26.11.9](https://github.com/XTLS/Xray-core/releases/tag/v26.11.9), `Xray-windows-64.zip`, gzip-compressed |
 | `desktop/Tunnelix.Desktop/Native/xray/linux-{x64,arm64}/xray` | same release, `Xray-linux-64.zip` / `Xray-linux-arm64-v8a.zip` |
 | `desktop/Tunnelix.Desktop/Native/xray/macos-{x64,arm64}/xray` | same release, `Xray-macos-64.zip` / `Xray-macos-arm64-v8a.zip` |

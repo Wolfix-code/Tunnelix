@@ -112,17 +112,43 @@ object V2Tester {
     }
 
     /** One real-delay measurement (blocking). Returns ms or -2. */
-    fun realDelay(ctx: Context, prefs: Prefs, s0: V2Server): Int {
+    fun realDelay(ctx: Context, prefs: Prefs, s0: V2Server): Int = measureDelay(ctx, prefs, s0).first
+
+    /**
+     * v2.2.1: the library call runs on its own thread and is given at most [WATCHDOG_MS]: a probe that hangs can no
+     * longer keep a test slot (the library itself stops after 12 s since AndroidLibXrayLite v26.12.11).
+     * Returns (ms or -2, true when it failed by running out of time).
+     */
+    private fun measureDelay(ctx: Context, prefs: Prefs, s0: V2Server): Pair<Int, Boolean> {
         XrayCore.init(ctx)
         val s = s0.copy()
-        if (!CertProbe.prepare(s)) return -2
+        if (!CertProbe.prepare(s)) return -2 to false
         if (s.pinSha256 != s0.pinSha256) { s0.pinSha256 = s.pinSha256 }
-        return try {
+        val f = try {
             val json = XrayConfig.buildSingle(s, prefs.xrayOptions(false))
-            val ms = libv2ray.Libv2ray.measureOutboundDelay(json, prefs.v2TestUrlOrDefault())
-            if (ms > 0) ms.toInt() else -2
-        } catch (_: Throwable) { -2 }
+            val url = prefs.v2TestUrlOrDefault()
+            callPool.submit(java.util.concurrent.Callable { libv2ray.Libv2ray.measureOutboundDelay(json, url) })
+        } catch (_: Throwable) { return -2 to false }
+        return try {
+            val ms = f.get(WATCHDOG_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+            (if (ms > 0) ms.toInt() else -2) to false
+        } catch (_: java.util.concurrent.TimeoutException) {
+            f.cancel(true)
+            VpnHub.d("Real delay ${s0.name}: no answer after ${WATCHDOG_MS / 1000} s – test slot released")
+            -2 to true
+        } catch (e: java.util.concurrent.ExecutionException) {
+            val m = e.cause?.message.orEmpty()
+            -2 to (m.contains("deadline", true) || m.contains("timeout", true) || m.contains("timed out", true))
+        } catch (_: InterruptedException) {
+            f.cancel(true); Thread.currentThread().interrupt(); -2 to false
+        } catch (_: Throwable) { -2 to false }
     }
+
+    private const val WATCHDOG_MS = 16_000L
+    /** Threads for the blocking library calls (a hung call keeps only its own thread, not a test slot). */
+    private val callPool = Executors.newCachedThreadPool { r -> Thread(r, "xray-delay").apply { isDaemon = true } }
+    private val timeouts = AtomicInteger()
+    private val failures = AtomicInteger()
 
     /**
      * v2.2: download speed through one server (blocking): a private Xray instance with a local mixed inbound on a free
@@ -169,11 +195,12 @@ object V2Tester {
         val par = prefs.v2TestParallel.coerceIn(2, 64)
         val p = Executors.newFixedThreadPool(when (kind) { "ping" -> 48; "speed" -> 1; else -> par }) { r -> Thread(r, "v2test").apply { isDaemon = true } }
         pool = p
-        total.set(servers.size); done.set(0); ok.set(0)
+        total.set(servers.size); done.set(0); ok.set(0); timeouts.set(0); failures.set(0)
         VpnHub.i("V2Ray ${when (kind) { "ping" -> "ping"; "delay" -> "real-delay"; "speed" -> "download speed"; else -> "smart" }} test: ${servers.size} server(s)…")
         fun finish() {
             if (gen == generation && done.incrementAndGet() >= total.get()) {
-                VpnHub.i("V2Ray test finished: ${ok.get()}/${total.get()} working")
+                val why = if (timeouts.get() + failures.get() > 0) " · ${timeouts.get()} timed out · ${failures.get()} failed" else ""
+                VpnHub.i("V2Ray test finished: ${ok.get()}/${total.get()} working$why")
                 main.post { listeners.forEach { runCatching { it() } } }
             }
             notifyUi()
@@ -182,10 +209,10 @@ object V2Tester {
             for (s in list) p.execute {
                 if (gen != generation) return@execute
                 running += s.id; notifyUi()
-                val ms = realDelay(app, prefs, s)
+                val (ms, timedOut) = measureDelay(app, prefs, s)
                 running -= s.id
                 if (gen != generation) return@execute
-                if (ms > 0) ok.incrementAndGet()
+                if (ms > 0) ok.incrementAndGet() else if (timedOut) timeouts.incrementAndGet() else failures.incrementAndGet()
                 V2Store.setDelay(s.id, ms)
                 finish()
             }
@@ -235,6 +262,23 @@ object V2Tester {
             }
         }
         notifyUi()
+    }
+
+    /**
+     * v2.2.1: test of one server from its menu. While a bulk test runs, it runs next to it instead of cancelling it.
+     */
+    fun testOne(ctx: Context, prefs: Prefs, s: V2Server, kind: String) {
+        if (!isBusy) { test(ctx, prefs, listOf(s), kind); return }
+        if (kind == "ping" && s.protocol == "hysteria2") return
+        if (!running.add(s.id)) return
+        notifyUi()
+        val app = ctx.applicationContext
+        Thread({
+            try {
+                if (kind == "ping") V2Store.setPing(s.id, tcpPing(s))
+                else V2Store.setDelay(s.id, measureDelay(app, prefs, s).first)
+            } finally { running -= s.id; notifyUi() }
+        }, "v2test-one").apply { isDaemon = true }.start()
     }
 
     fun cancel() {

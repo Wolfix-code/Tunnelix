@@ -74,7 +74,7 @@ bash tools/fetch-deps.sh            # all; or: android | windows | linux | macos
 
 | فایل | منبع |
 |---|---|
-| `android/app/libs/libv2ray.aar` | [AndroidLibXrayLite v26.11.9](https://github.com/2dust/AndroidLibXrayLite/releases/tag/v26.11.9) |
+| `android/app/libs/libv2ray.aar` | [AndroidLibXrayLite v26.12.11](https://github.com/2dust/AndroidLibXrayLite/releases/tag/v26.12.11) |
 | `desktop/Tunnelix.Desktop/Native/xray/xray.exe.gz` | [Xray-core v26.11.9](https://github.com/XTLS/Xray-core/releases/tag/v26.11.9)، فایل `Xray-windows-64.zip` فشرده‌شده با gzip |
 | `desktop/Tunnelix.Desktop/Native/xray/linux-{x64,arm64}/xray` | همان صفحه، `Xray-linux-64.zip` و `Xray-linux-arm64-v8a.zip` |
 | `desktop/Tunnelix.Desktop/Native/xray/macos-{x64,arm64}/xray` | همان صفحه، `Xray-macos-64.zip` و `Xray-macos-arm64-v8a.zip` |

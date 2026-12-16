@@ -360,8 +360,8 @@ class V2Pages(private val a: MainActivity, private val prefs: Prefs) {
         m.setOnMenuItemClickListener {
             when (it.itemId) {
                 0 -> if (connected) V2VpnService.disconnect(a) else a.connectV2(s.id)
-                1 -> V2Tester.test(ctx, prefs, listOf(s), "delay")
-                2 -> V2Tester.test(ctx, prefs, listOf(s), "ping")
+                1 -> V2Tester.testOne(ctx, prefs, s, "delay")
+                2 -> V2Tester.testOne(ctx, prefs, s, "ping")
                 7 -> speedTest(listOf(s))
                 3 -> a.copy(s.link.ifEmpty { V2Link.toLink(s) })
                 4 -> details(s)

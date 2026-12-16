@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.2.1
+
+### Fixed
+- **V2Ray real-delay test** could stop finding working servers partway through a long list. Android
+  now uses AndroidLibXrayLite v26.12.11 (one 12-second limit per server, no leftover test instances)
+  and frees a stuck test slot after 16 seconds. On the desktop, a test Xray that fails to start is
+  retried with other ports instead of marking up to 64 servers as failed, and requests no longer
+  block worker threads.
+- Testing one server from its menu no longer cancels a running test.
+
+### Changed
+- After a real-delay test, the log shows how many servers timed out and how many failed.
+
 ## 2.2.0
 
 ### New

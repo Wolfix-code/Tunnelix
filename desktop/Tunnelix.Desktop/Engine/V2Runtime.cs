@@ -488,6 +488,8 @@ public sealed class V2Tester
     public int Done => done;
     public int Ok => ok;
     public string Kind { get; private set; } = "";
+    /// <summary>v2.2.1: why servers failed in the last real-delay run (" · 3 timed out · 5 failed"), for the log.</summary>
+    public string LastDetail { get; private set; } = "";
     public bool Busy => cts != null;
     public event Action? Changed;
     /// <summary>Raised on the UI thread when a run finished (not cancelled).</summary>
@@ -510,7 +512,7 @@ public sealed class V2Tester
     {
         Cancel();
         cts = new CancellationTokenSource();
-        Kind = kind; Total = total; done = 0; ok = 0;
+        Kind = kind; Total = total; done = 0; ok = 0; LastDetail = "";
         Notify();
     }
 
@@ -597,62 +599,133 @@ public sealed class V2Tester
         }) { IsBackground = true, Name = "v2-delay" }.Start();
     }
 
+    string TestUrl() => string.IsNullOrWhiteSpace(settings.V2TestUrl) ? "http://www.gstatic.com/generate_204" : settings.V2TestUrl.Trim();
+
     void RunDelay(IReadOnlyList<V2Server> list, CancellationTokenSource my)
     {
         var opts = TestOptions();
-        var url = string.IsNullOrWhiteSpace(settings.V2TestUrl) ? "http://www.gstatic.com/generate_204" : settings.V2TestUrl.Trim();
+        var url = TestUrl();
+        var log = LogHub.Instance;
         int batchSize = 64, par = Math.Clamp(settings.V2TestParallel, 4, 64);
+        int timeouts = 0, failed = 0, notStarted = 0;
         for (int b = 0; b < list.Count && !my.IsCancellationRequested; b += batchSize)
         {
             var batch = list.Skip(b).Take(batchSize).Select(s => s).ToList();
             foreach (var s in batch) Running[s.Id] = 1;
             Notify();
             // insecure TLS servers: learn the certificate pin first (Xray no longer has allowInsecure)
-            Parallel.ForEach(batch.Where(s => s.Insecure && s.PinSha256.Length == 0 && s.Security == "tls"), new ParallelOptions { MaxDegreeOfParallelism = 16, CancellationToken = my.Token }, s => CertProbe.Prepare(s));
+            try { Parallel.ForEach(batch.Where(s => s.Insecure && s.PinSha256.Length == 0 && s.Security == "tls"), new ParallelOptions { MaxDegreeOfParallelism = 16, CancellationToken = my.Token }, s => CertProbe.Prepare(s)); }
+            catch (OperationCanceledException) { break; }
             var live = batch.ToList();
-            int basePort = FindBase(live.Count);
+            int basePort = 0, otherFails = 0;
+            string why = "";
             XrayProcess? x = null;
-            for (int attempt = 0; attempt < 8 && live.Count > 0 && !my.IsCancellationRequested; attempt++)
+            for (int attempt = 0; attempt < 12 && live.Count > 0 && !my.IsCancellationRequested; attempt++)
             {
+                // v2.2.1: fresh ports for every attempt – a port taken in the meantime no longer fails the whole batch
+                basePort = FindBase(live.Count);
                 x = new XrayProcess(XrayConfig.BuildTest(live, basePort, opts), "test");
                 current = x;
                 if (x.WaitStarted(8000, my.Token)) break;
-                // a broken outbound kills the whole instance: drop it ("… outbound config with tag outN …") and retry
-                var why = x.FailReason ?? "";
+                why = x.FailReason ?? x.LastLines(3);
                 x.Dispose(); x = null;
+                // a broken outbound kills the whole instance: drop it ("… outbound config with tag outN …") and retry
                 var m = System.Text.RegularExpressions.Regex.Match(why, @"tag out(\d+)");
-                if (!m.Success) break;
-                int idx = int.Parse(m.Groups[1].Value);
-                if (idx >= live.Count) break;
-                var bad = live[idx];
-                bad.DelayMs = -2; bad.TestedAt = DateTime.Now;
-                Running.TryRemove(bad.Id, out _); Interlocked.Increment(ref done);
-                live.RemoveAt(idx);
-                Notify();
+                if (m.Success && int.Parse(m.Groups[1].Value) is var idx && idx < live.Count)
+                {
+                    var bad = live[idx];
+                    bad.DelayMs = -2; bad.TestedAt = DateTime.Now;
+                    Running.TryRemove(bad.Id, out _); Interlocked.Increment(ref done); failed++;
+                    live.RemoveAt(idx);
+                    Notify();
+                    continue;
+                }
+                // any other reason (port taken, slow start …): try again with other ports, twice at most
+                if (++otherFails > 2 || my.IsCancellationRequested) break;
+                log.W($"Real delay: Xray did not start ({why.Trim()}) – retrying with other ports");
             }
             if (x == null)
             {
+                if (my.IsCancellationRequested) break;
+                if (live.Count > 0) log.W($"Real delay: Xray could not start for {live.Count} server(s) – {why.Trim()}");
                 foreach (var s in live) { s.DelayMs = -2; s.TestedAt = DateTime.Now; Running.TryRemove(s.Id, out _); Interlocked.Increment(ref done); }
+                notStarted += live.Count;
                 Notify();
                 continue;
             }
             try
             {
-                Parallel.For(0, live.Count, new ParallelOptions { MaxDegreeOfParallelism = par }, i =>
+                // v2.2.1: asynchronous requests limited by a semaphore. The old Parallel.For blocked one pool thread per
+                // request, the pool ran short of threads and working servers ran into the 8 s timeout.
+                using var sem = new SemaphoreSlim(par);
+                var tasks = live.Select(async (s, i) =>
                 {
-                    if (my.IsCancellationRequested) return;
-                    var s = live[i];
-                    int ms = Measure(basePort + i, url, my.Token);
-                    if (my.IsCancellationRequested) return;
-                    s.DelayMs = ms < 0 ? -2 : ms; s.TestedAt = DateTime.Now;
-                    if (ms >= 0) Interlocked.Increment(ref ok);
-                    Running.TryRemove(s.Id, out _); Interlocked.Increment(ref done);
-                    Notify();
-                });
+                    await sem.WaitAsync(my.Token).ConfigureAwait(false);
+                    try
+                    {
+                        var (ms, timedOut) = await MeasureAsync(basePort + i, url, my.Token).ConfigureAwait(false);
+                        if (my.IsCancellationRequested) return;
+                        s.DelayMs = ms < 0 ? -2 : ms; s.TestedAt = DateTime.Now;
+                        if (ms >= 0) Interlocked.Increment(ref ok);
+                        else if (timedOut) Interlocked.Increment(ref timeouts);
+                        else Interlocked.Increment(ref failed);
+                        Running.TryRemove(s.Id, out _); Interlocked.Increment(ref done);
+                        Notify();
+                    }
+                    finally { sem.Release(); }
+                }).ToList();
+                Task.WhenAll(tasks).GetAwaiter().GetResult();
             }
             catch (OperationCanceledException) { }
             finally { x.Dispose(); current = null; }
         }
+        LastDetail = timeouts + failed + notStarted == 0 ? "" :
+            $" · {timeouts} timed out · {failed} failed" + (notStarted > 0 ? $" · {notStarted} not tested (Xray did not start)" : "");
+    }
+
+    /// <summary>
+    /// v2.2.1: one server from its menu. While a bulk test runs, it runs next to it (own Xray process) instead of
+    /// cancelling the bulk test.
+    /// </summary>
+    public void RealDelayOne(V2Server s)
+    {
+        if (!Busy) { RealDelay(new[] { s }); return; }
+        if (!Running.TryAdd(s.Id, 1)) return;
+        Notify();
+        var opts = TestOptions(); var url = TestUrl();
+        int seq = Interlocked.Increment(ref oneSeq);
+        new Thread(() =>
+        {
+            int ms = -1;
+            try
+            {
+                if (s.Insecure && s.PinSha256.Length == 0 && s.Security == "tls") CertProbe.Prepare(s);
+                int port = FindBase(1);
+                using var x = new XrayProcess(XrayConfig.BuildTest(new[] { s }, port, opts), "one" + seq);
+                if (x.WaitStarted(8000)) ms = MeasureAsync(port, url, CancellationToken.None).GetAwaiter().GetResult().ms;
+            }
+            catch { }
+            s.DelayMs = ms < 0 ? -2 : ms; s.TestedAt = DateTime.Now;
+            Running.TryRemove(s.Id, out _);
+            store.Save(); Notify();
+        }) { IsBackground = true, Name = "v2-delay-one" }.Start();
+    }
+    int oneSeq;
+
+    /// <summary>v2.2.1: TCP / ICMP ping of one server; runs next to a bulk test instead of cancelling it.</summary>
+    public void PingOne(V2Server s)
+    {
+        if (!Busy) { Ping(new[] { s }); return; }
+        if (!Running.TryAdd(s.Id, 1)) return;
+        Notify();
+        Task.Run(async () =>
+        {
+            int ms = -1;
+            try { ms = s.Protocol == "hysteria2" ? await Icmp(s.Host) : await Tcp(s.Host, s.Port, CancellationToken.None); } catch { }
+            s.PingMs = ms < 0 ? -2 : ms; s.TestedAt = DateTime.Now;
+            Running.TryRemove(s.Id, out _);
+            store.Save(); Notify();
+        });
     }
 
     // ------------------------------------------------------------------ v2.2: download speed
@@ -715,19 +788,27 @@ public sealed class V2Tester
     }
 
     /// <summary>HTTP GET through the SOCKS5 inbound; returns the time of the full request in ms or -1.</summary>
-    public static int Measure(int socksPort, string url, CancellationToken ct, int timeoutMs = 8000)
+    public static int Measure(int socksPort, string url, CancellationToken ct, int timeoutMs = 8000) =>
+        MeasureAsync(socksPort, url, ct, timeoutMs).GetAwaiter().GetResult().ms;
+
+    /// <summary>v2.2.1: asynchronous <see cref="Measure"/>; also tells whether a failure was a timeout.</summary>
+    public static async Task<(int ms, bool timedOut)> MeasureAsync(int socksPort, string url, CancellationToken ct, int timeoutMs = 8000)
     {
+        using var limit = new CancellationTokenSource(timeoutMs);
+        using var link = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
         try
         {
             using var h = new SocketsHttpHandler { Proxy = new WebProxy($"socks5://127.0.0.1:{socksPort}"), UseProxy = true, ConnectTimeout = TimeSpan.FromMilliseconds(timeoutMs) };
-            using var c = new HttpClient(h) { Timeout = TimeSpan.FromMilliseconds(timeoutMs) };
+            using var c = new HttpClient(h) { Timeout = Timeout.InfiniteTimeSpan };
             var sw = Stopwatch.StartNew();
-            using var r = c.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).GetAwaiter().GetResult();
+            using var r = await c.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, link.Token).ConfigureAwait(false);
             // a broken tunnel often yields an HTTP error from some intermediate server – require the expected answer
             int code = (int)r.StatusCode;
-            if (url.Contains("generate_204") ? code != 204 : code >= 400) return -1;
-            return (int)Math.Max(1, sw.ElapsedMilliseconds);
+            if (url.Contains("generate_204") ? code != 204 : code >= 400) return (-1, false);
+            return ((int)Math.Max(1, sw.ElapsedMilliseconds), false);
         }
-        catch { return -1; }
+        catch (Exception e) when (!ct.IsCancellationRequested && (limit.IsCancellationRequested || e is TimeoutException
+                                  || e.InnerException is TimeoutException)) { return (-1, true); }
+        catch { return (-1, false); }
     }
 }

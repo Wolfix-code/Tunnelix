@@ -10,8 +10,10 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 XRAY_VER=v26.11.9
-AAR_URL="https://github.com/2dust/AndroidLibXrayLite/releases/download/$XRAY_VER/libv2ray.aar"
-AAR_SHA=cdfef146218233a31a8b52c8b1016557730d3b63fc121d4c84cacea50e669155
+# AndroidLibXrayLite has its own releases (same Xray-core, plus library fixes) – v26.12.11 fixes the real-delay probe
+AAR_VER=v26.12.11
+AAR_URL="https://github.com/2dust/AndroidLibXrayLite/releases/download/$AAR_VER/libv2ray.aar"
+AAR_SHA=228e169a49c44a7f49474c8eff900201c035f2e1abe16088dfeeaee491544d20
 XRAY_URL="https://github.com/XTLS/Xray-core/releases/download/$XRAY_VER/Xray-windows-64.zip"
 XRAY_SHA=1ca7a2cf61ba2c5d20b21a80d405b57933939751081cb289f07bd8ddf7cc3185
 XRAY_LINUX_X64_SHA=e87bce586acdb9136aa5b1f1d9c8db9f1ea1d145b6d86368c7f6f662f9f6a66d
@@ -26,7 +28,7 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
 AAR="$ROOT/android/app/libs/libv2ray.aar"
 if ! want android; then :; elif [ -f "$AAR" ] && [ -z "${FORCE:-}" ]; then echo "[=] libv2ray.aar already present"; else
-  echo "[*] Downloading libv2ray.aar ($XRAY_VER)"
+  echo "[*] Downloading libv2ray.aar ($AAR_VER)"
   mkdir -p "$(dirname "$AAR")"
   curl -fL --retry 3 -o "$TMP/libv2ray.aar" "$AAR_URL"
   [ "$(sha "$TMP/libv2ray.aar")" = "$AAR_SHA" ] || { echo "[!] SHA-256 mismatch for libv2ray.aar"; exit 1; }

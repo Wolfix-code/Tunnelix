@@ -8,8 +8,10 @@ $ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $root = Split-Path -Parent $PSScriptRoot
 $XrayVer = "v26.11.9"
-$AarUrl  = "https://github.com/2dust/AndroidLibXrayLite/releases/download/$XrayVer/libv2ray.aar"
-$AarSha  = "cdfef146218233a31a8b52c8b1016557730d3b63fc121d4c84cacea50e669155"
+# AndroidLibXrayLite has its own releases (same Xray-core, plus library fixes) - v26.12.11 fixes the real-delay probe
+$AarVer  = "v26.12.11"
+$AarUrl  = "https://github.com/2dust/AndroidLibXrayLite/releases/download/$AarVer/libv2ray.aar"
+$AarSha  = "228e169a49c44a7f49474c8eff900201c035f2e1abe16088dfeeaee491544d20"
 $XrayUrl = "https://github.com/XTLS/Xray-core/releases/download/$XrayVer/Xray-windows-64.zip"
 $XraySha = "1ca7a2cf61ba2c5d20b21a80d405b57933939751081cb289f07bd8ddf7cc3185"
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("tunnelix-deps-" + [Guid]::NewGuid())
@@ -17,7 +19,7 @@ New-Item -ItemType Directory -Force $tmp | Out-Null
 try {
     $aar = [IO.Path]::Combine($root, "android", "app", "libs", "libv2ray.aar")
     if ((Test-Path $aar) -and -not $Force) { Write-Host "[=] libv2ray.aar already present" } else {
-        Write-Host "[*] Downloading libv2ray.aar ($XrayVer)"
+        Write-Host "[*] Downloading libv2ray.aar ($AarVer)"
         New-Item -ItemType Directory -Force (Split-Path $aar) | Out-Null
         $f = Join-Path $tmp "libv2ray.aar"
         Invoke-WebRequest -UseBasicParsing $AarUrl -OutFile $f

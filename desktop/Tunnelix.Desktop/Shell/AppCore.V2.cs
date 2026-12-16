@@ -29,7 +29,7 @@ public sealed partial class AppCore
             {
                 "ping" => $"TCP ping finished: {okN} / {n} reachable",
                 "speed" => $"Download speed test finished: {okN} / {n} measured",
-                _ => $"Real delay test finished: {okN} / {n} working",
+                _ => $"Real delay test finished: {okN} / {n} working{V2Tester.LastDetail}",
             });
             v2Dirty = true;
         };
@@ -453,8 +453,8 @@ public sealed partial class AppCore
         bool active = Tunnel.V2?.Id == s.Id && Tunnel.IsActive;
         if (active) m.Item("Disconnect", () => Tunnel.Disconnect());
         else m.Item("Connect", () => ConnectV2(s));
-        m.Item("Real delay test", () => V2Tester.RealDelay(new[] { s }));
-        m.Item(s.Protocol == "hysteria2" ? "Ping (ICMP)" : "TCP ping", () => V2Tester.Ping(new[] { s }));
+        m.Item("Real delay test", () => V2Tester.RealDelayOne(s));
+        m.Item(s.Protocol == "hysteria2" ? "Ping (ICMP)" : "TCP ping", () => V2Tester.PingOne(s));
         m.Item("Download speed test", () => V2SpeedTest(new[] { s }));
         m.Separator();
         m.Item("Copy share link", () => CopyText(s.Link.Length > 0 ? s.Link : V2Link.ToLink(s), "Link copied."));
